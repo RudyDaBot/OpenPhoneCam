@@ -16,16 +16,20 @@ DEFAULTS = {
 }
 
 
-def load_config():
-    if not CONFIG_PATH.exists():
-        save_config(DEFAULTS)
+def load_config(path=None):
+    """Load config from `path` (default CONFIG_PATH). Accepts an explicit
+    path so tests can use tmp_path instead of monkeypatching module state."""
+    path = Path(path) if path is not None else CONFIG_PATH
+
+    if not path.exists():
+        save_config(DEFAULTS, path)
         return dict(DEFAULTS)
 
     try:
-        with open(CONFIG_PATH, "r") as f:
+        with open(path, "r") as f:
             data = json.load(f)
     except (json.JSONDecodeError, OSError) as e:
-        print(f"Warning: failed to read {CONFIG_PATH} ({e}), using defaults.")
+        print(f"Warning: failed to read {path} ({e}), using defaults.")
         return dict(DEFAULTS)
 
     merged = dict(DEFAULTS)
@@ -33,7 +37,8 @@ def load_config():
     return merged
 
 
-def save_config(config):
-    with open(CONFIG_PATH, "w") as f:
+def save_config(config, path=None):
+    path = Path(path) if path is not None else CONFIG_PATH
+    with open(path, "w") as f:
         json.dump(config, f, indent=2)
         f.write("\n")
