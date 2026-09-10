@@ -1,52 +1,111 @@
 # OpenPhoneCam
 
-FOSS program that turns your phone into a high quality webcam for your computer!
+FOSS app that turns an Android phone into a webcam, with an experimental
+YOLO-based auto-framing ("Centre Stage"-style) feature that pans/zooms to
+keep a detected face centered.
 
-# Disclaimer
+**Status: work in progress.** Core scrcpy connect/stream + tracking +
+virtual-cam pipeline runs, but a lot of the UI (settings tab, several
+main/cammy tab controls) isn't wired up yet. Expect rough edges.
 
-This is a work-in-progress app that is right now ~~using scrcpy~~ custom app acitivty to fetch the video from your android device. No App Downloads!
+## How it works
 
-Currently using scrcpy but will need a custom activity as V4L2 sink doesnt exist in Windows and MacOS. Will be supported in first release.
+1. [scrcpy](https://github.com/Genymobile/scrcpy) mirrors the phone's screen
+   over `adb` and (depending on how it's launched) exposes that as a local
+   video device.
+2. The app reads frames from that device with OpenCV, runs a YOLO model to
+   find a face, and smoothly pans/crops/zooms to keep it framed.
+3. The processed frame is pushed to a virtual camera via `pyvirtualcam`, so
+   any app that lets you pick a webcam (browser, Zoom, OBS, etc.) can use it.
 
-This project is NOT COMPLETE. Attempting to run it will give you... a broken mess.
+On Linux, step 3 needs a `v4l2loopback` kernel module device; see
+[`docs/V4L2.md`](docs/V4L2.md). `pyvirtualcam` uses a different backend on
+Windows/macOS and doesn't need that.
 
-# Requirements
+## Requirements
 
-After a functional release, we will update this part.
+- Python 3.10+
+- `adb` and `scrcpy` on your `PATH`
+- A phone running Android 11+ with USB debugging enabled
+- For the YOLO tracking: a CPU from the last ~4 years, or a CUDA GPU (AMD
+  support is untested)
+- Linux: a `v4l2loopback`-capable kernel (see [`docs/V4L2.md`](docs/V4L2.md))
 
-If for some reason you have balls of steel and want to mess with this, if your system can merely boot, it's good enough.
-for the yolo vision tracking however, do ensure you have an a cpu that came out within the last 4 years or a CUDA-compatible GPU. AMD maybe works...?
+Cross-platform note: this was originally Linux-only. The `v4l2loopback`
+dependency is now gated to Linux only (see `src/virtualcam.py`), and
+`pyvirtualcam` handles Windows/macOS with their native virtual-camera
+backends. That path is untested on those platforms, though — the `adb`/
+`scrcpy` process handling in `src/tab_main.py` hasn't been verified there
+either. Treat Windows/macOS as "should mostly work," not "confirmed."
 
-Also ensure your phoen supports Android 11 or higher (Camera2API stuff) and that you have USB Debugging enabled.
+## Setup
 
-THis project only works on linux, and requires that you have a virtual V4L2 sink at /dev/video0. Keep in mind OBS Virtual Camera also uses that directory so you may not use both OBS Virtual Cam and our program at the same time  F O R  N O W.
+```bash
+pip install -r requirements.txt
+```
 
-To switch the input camera device, open tab_cammy and riiiiiiight at the tippity top edit "device_index" variable. DONT. TOUCH. ANYTHING. ELSE.
+Linux only, so the app can create its virtual camera device without a sudo
+password prompt hanging the GUI:
 
-# Notes for future
+```bash
+./scripts/setup_v4l2loopback_sudoers.sh
+```
 
-What’s Done:
+Find which local video device index the phone's stream shows up on:
 
-main_tab has majority of its options linked.
-Added proper liscencing.
-Experimental Centre Stage feature added, its not toggleable but it will be in the release.
+```bash
+python3 scripts/list_cameras.py
+```
 
-Currently Pending:
+Put that value in `src/config.json` (auto-created on first run with a
+default of `1`):
 
-Most GUI buttons and elements dont work and havent been coded yet.
-better logging and error handling.
-about and settings tab ui.
-few options in main and cammy tab currently do not have functionality and needs to be done.
-add V4L2 options in case the user may be using a different V4L2 setup than the one the program accepts.
-Discovered about toml files which we can use to setup the dependencies and all. Need to check it out and replace the current dependencies.txtw
+```json
+{ "device_index": 1 }
+```
 
-# License 
+## Running
+
+```bash
+cd src
+python3 program.py
+```
+
+In the app: connect your phone over `adb`, start scrcpy from the Main tab,
+then use the Cammy tab to start the camera/tracking pipeline.
+
+## Project layout
+
+```
+src/
+  program.py      entry point, loads the main window UI
+  tab_main.py      ADB device list + scrcpy process management
+  tab_cammy.py     camera capture, tracking orchestration, virtual-cam output
+  tracking.py      YOLO inference worker + face-tracking pan/zoom smoothing
+  virtualcam.py    v4l2loopback setup + virtual-cam output thread
+  tab_about.py     about tab (placeholder)
+  config.py        loads src/config.json (per-machine settings, gitignored)
+  newMainWindow.ui active Qt Designer UI file (loaded by program.py)
+  model.pt         YOLO weights used for face detection
+scripts/
+  list_cameras.py                    find the right device_index
+  setup_v4l2loopback_sudoers.sh      opt-in passwordless sudo for v4l2loopback
+docs/
+  V4L2.md          Linux virtual-camera setup details
+```
+
+## Known gaps
+
+- Settings tab and several main/cammy tab controls aren't implemented yet
+- No automated tests
+- Windows/macOS support is new and unverified end-to-end
+
+## License
 
 Copyright (C) 2026 Rudraksh Tiku, Vedant Jain
-This project is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0).
-See the LICENSE file for details.
 
-# Third-Party Disclosure
+Licensed under the GNU Affero General Public License v3.0 (AGPL-3.0). See
+[`LICENSE`](LICENSE).
 
-This project incorporates Ultralytics YOLO (AGPL-3.0).
-Ultralytics YOLO source: https://github.com/ultralytics/ultralytics
+This project incorporates [Ultralytics YOLO](https://github.com/ultralytics/ultralytics)
+(AGPL-3.0).
