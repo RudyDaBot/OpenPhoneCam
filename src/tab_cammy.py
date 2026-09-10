@@ -1,14 +1,11 @@
 import cv2
 import numpy as np
 from PyQt6 import QtGui, QtCore
-from PyQt6.QtCore import QThread, pyqtSignal
 from ultralytics import YOLO
-import pyvirtualcam
-import threading
-import time
-import subprocess
-import os
 from pathlib import Path
+
+from tracking import YoloWorker, FaceTracker
+from virtualcam import ensure_v4l2loopback, remove_v4l2loopback, VirtualCamWorker
 
 SRC_DIR = Path(__file__).resolve().parent
 
@@ -31,142 +28,9 @@ CONFIG = {
 
 device_index = CONFIG["device_index"]
 
-def ensure_v4l2loopback():
-    device_path = f"/dev/video{CONFIG['loopback_video_nr']}"
-
-    if os.path.exists(device_path):
-        print(f"Using existing loopback device: {device_path}")
-        return True
-
-    print("Creating v4l2loopback device...")
-    result = subprocess.run(
-        [
-            "sudo", "modprobe", "v4l2loopback",
-            "devices=3",
-            f"video_nr=0,1,{CONFIG['loopback_video_nr']}",
-            f"card_label=\"OBS Virtual Camera\",\"Phone Input\",{CONFIG['loopback_card_label']}",
-            "exclusive_caps=1",
-        ]
-    )
-
-    if result.returncode != 0:
-        print("modprobe failed.")
-        return False
-
-    time.sleep(0.5)
-    return os.path.exists(device_path)
-
-
-class YoloWorker(QThread):
-    detection_ready = pyqtSignal(object)
-
-    def __init__(self, model, inference_size):
-        super().__init__()
-        self.model = model
-        self.inference_size = inference_size
-        self.frame = None
-        self.lock = threading.Lock()
-        self.running = True
-
-    def update_frame(self, frame):
-        with self.lock:
-            self.frame = frame.copy()
-
-    def run(self):
-        while self.running:
-            if self.frame is None:
-                self.msleep(1)
-                continue
-
-            with self.lock:
-                frame = self.frame
-                self.frame = None
-
-            h, w = frame.shape[:2]
-            small = cv2.resize(frame, self.inference_size)
-
-            scale_x = w / self.inference_size[0]
-            scale_y = h / self.inference_size[1]
-
-            results = self.model(small, verbose=False)
-
-            if len(results[0].boxes) > 0:
-
-                boxes = results[0].boxes.xyxy.cpu().numpy()
-                box = boxes[0]
-
-                x1, y1, x2, y2 = box[:4]
-
-                cx = (x1 + x2) / 2
-                cy = y1 + (y2 - y1) * CONFIG["face_y_bias"]
-
-                cx *= scale_x
-                cy *= scale_y
-                face_w = (x2 - x1) * scale_x
-                
-                self.detection_ready.emit((int(cx), int(cy), face_w))
-
-            else:
-                self.detection_ready.emit(None)
-                    
-    def stop(self):
-        self.running = False
-        self.quit()
-        self.wait()
-
-
-class VirtualCamWorker(QThread):
-    def __init__(self, width, height, fps):
-        super().__init__()
-        self.width = width
-        self.height = height
-        self.fps = fps
-        self.frame = None
-        self.lock = threading.Lock()
-        self.running = True
-        self.cam = None
-
-    def update_frame(self, frame):
-        with self.lock:
-            self.frame = frame.copy()
-
-    def run(self):
-        self.cam = pyvirtualcam.Camera(
-            width=self.width,
-            height=self.height,
-            fps=self.fps,
-            device=f"/dev/video{CONFIG['loopback_video_nr']}"
-        )
-
-        frame_time = 1 / self.fps
-
-        while self.running:
-            start = time.perf_counter()
-
-            with self.lock:
-                frame = self.frame
-
-            if frame is not None:
-                fh, fw = frame.shape[:2]
-                if fw != self.width or fh != self.height:
-                    frame = cv2.resize(frame, (self.width, self.height), interpolation=cv2.INTER_AREA)
-                self.cam.send(frame)
-
-            elapsed = time.perf_counter() - start
-            sleep_time = max(0, frame_time - elapsed)
-            time.sleep(sleep_time)
-
-        self.cam.close()
-
-    def stop(self):
-        self.running = False
-        self.wait()
-
 
 class TabCammy:
     def __init__(self, ui):
-        self.frame_count = 0
-        self.fps_timer_start = time.perf_counter()
         self.ui = ui
 
         cap = cv2.VideoCapture(device_index)
@@ -200,24 +64,9 @@ class TabCammy:
 
         self.model = YOLO(str(SRC_DIR / "model.pt"))
         self.inference_size = CONFIG["inference_size"]
+        self.tracker = FaceTracker(CONFIG)
 
-        self.target_cx = None
-        self.target_cy = None
-        self.current_cx = None
-        self.current_cy = None
-        self.history = []
-        self.history_size = CONFIG["history_size"]
-        self.miss_count = 0
-        self.max_misses = CONFIG["max_misses"]
-
-        self.target_crop_w = None
-        self.target_crop_h = None
-        self.current_crop_w = None
-        self.current_crop_h = None
-
-        self.virtual_cam = None
         self.virtual_cam_enabled = True
-
         self.yolo_worker = None
         self.virtual_cam_worker = None
 
@@ -226,49 +75,46 @@ class TabCammy:
 
         self.output_width = 1920
         self.output_height = 1080
-        self.preview_width = 960
-        self.preview_height = 540
 
+    def log(self, text):
+        if hasattr(self.ui, "textTerminal"):
+            self.ui.textTerminal.append(text)
+        else:
+            print(text)
 
     def start_camera(self):
-
         self.cap = cv2.VideoCapture(device_index)
 
-        self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        if not self.cap.isOpened():
+            self.log(f"Failed to open camera at index {device_index}.")
+            self.cap = None
+            return
 
+        self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
         self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, 9999)
         self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 9999)
-
-        max_res = (
-            int(self.cap.get(cv2.CAP_PROP_FRAME_WIDTH)),
-            int(self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        )
-
         self.cap.set(cv2.CAP_PROP_FPS, self.fps)
 
         actual_width = int(self.cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         actual_height = int(self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
 
-        print("Camera running at:", actual_width, "x", actual_height)
+        self.log(f"Camera running at: {actual_width}x{actual_height}")
 
         self.output_width = actual_width
         self.output_height = actual_height
-        self.preview_width = actual_width // 2
-        self.preview_height = actual_height // 2
-
         self.resolution = [actual_width, actual_height]
 
-        self.yolo_worker = YoloWorker(self.model, self.inference_size)
-        self.yolo_worker.detection_ready.connect(self.update_center)
+        self.yolo_worker = YoloWorker(self.model, self.inference_size, CONFIG["face_y_bias"])
+        self.yolo_worker.detection_ready.connect(self.on_detection)
         self.yolo_worker.start()
 
         if self.virtual_cam_enabled:
-            if not ensure_v4l2loopback():
-                print("Virtual camera disabled: no v4l2loopback device available.")
+            if not ensure_v4l2loopback(CONFIG["loopback_video_nr"], CONFIG["loopback_card_label"], self.log):
+                self.log("Virtual camera disabled: no v4l2loopback device available.")
                 self.virtual_cam_enabled = False
             else:
                 out_w, out_h = self.compute_output_dims()
-                self.virtual_cam_worker = VirtualCamWorker(out_w, out_h, int(self.fps))
+                self.virtual_cam_worker = VirtualCamWorker(out_w, out_h, int(self.fps), CONFIG["loopback_video_nr"])
                 self.virtual_cam_worker.start()
                 self.last_out_w = out_w
                 self.last_out_h = out_h
@@ -293,90 +139,19 @@ class TabCammy:
             self.yolo_worker.stop()
             self.yolo_worker = None
 
-        self.target_cx = None
-        self.target_cy = None
-        self.current_cx = None
-        self.current_cy = None
-        self.history.clear()
-        self.target_crop_w = None
-        self.target_crop_h = None
-        self.current_crop_w = None
-        self.current_crop_h = None
+        self.tracker.reset()
         self.last_out_w = None
         self.last_out_h = None
 
         self.ui.btnConnect.setEnabled(True)
         self.ui.btnDisconnect.setEnabled(False)
 
-    def update_center(self, center):
-        if center is None:
-            self.miss_count += 1
-
-            if self.miss_count > self.max_misses:
-                self.target_cx = None
-                self.target_cy = None
-                self.current_cx = None
-                self.current_cy = None
-                self.history.clear()
-                self.target_crop_w = None
-                self.target_crop_h = None
-
-            return
-
-        self.miss_count = 0
-        cx, cy, face_w = center
-        raw_crop_w = face_w / CONFIG["target_face_fraction"]
-
-        if self.aspectRatio and self.aspectRatio != "Auto":
-            target_ratio = self.get_target_ratio()
-        else:
-            frame_h = self.resolution[1]
-            frame_w = self.resolution[0]
+    def on_detection(self, center):
+        target_ratio = self.get_target_ratio() if (self.aspectRatio and self.aspectRatio != "Auto") else None
+        if target_ratio is None:
+            frame_w, frame_h = self.resolution
             target_ratio = frame_w / frame_h if frame_h > 0 else 16 / 9
-
-        raw_crop_h = raw_crop_w / target_ratio
-
-        frame_w = self.resolution[0]
-        frame_h = self.resolution[1]
-        max_crop_w = frame_w * CONFIG["crop_max_fraction"]
-        min_crop_w = frame_w * CONFIG["crop_min_fraction"]
-        raw_crop_w = max(min_crop_w, min(max_crop_w, raw_crop_w))
-        raw_crop_h = raw_crop_w / target_ratio
-
-        if raw_crop_h > frame_h:
-            raw_crop_h = frame_h
-            raw_crop_w = raw_crop_h * target_ratio
-
-        self.target_crop_w = raw_crop_w
-        self.target_crop_h = raw_crop_h
-
-        if self.target_cx is None or self.target_cy is None:
-            self.target_cx = cx
-            self.target_cy = cy
-            self.history = [(cx, cy)]
-            return
-
-        dx = cx - self.target_cx
-        dy = cy - self.target_cy
-
-        frame_w = self.resolution[0]
-        frame_h = self.resolution[1]
-        diag = (frame_w**2 + frame_h**2)
-        max_jump = diag * CONFIG["max_jump_fraction"]
-        distance = (dx**2 + dy**2)
-
-        if distance > max_jump:
-            self.target_cx = cx
-            self.target_cy = cy
-            self.history = [(cx, cy)]
-            return
-
-        self.history.append((cx, cy))
-        if len(self.history) > self.history_size:
-            self.history.pop(0)
-
-        self.target_cx = round(sum(p[0] for p in self.history) / len(self.history), 2)
-        self.target_cy = round(sum(p[1] for p in self.history) / len(self.history), 2)
+        self.tracker.on_detection(center, tuple(self.resolution), target_ratio)
 
     def update_frame(self):
         if not self.cap:
@@ -384,6 +159,8 @@ class TabCammy:
 
         ret, frame_bgr = self.cap.read()
         if not ret:
+            self.log("Lost camera feed.")
+            self.stop_camera()
             return
 
         frame = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
@@ -391,52 +168,26 @@ class TabCammy:
         if self.yolo_worker is not None:
             self.yolo_worker.update_frame(frame)
 
-        if self.target_cx is None or self.target_cy is None:
-            pass
-
-        elif self.current_cx is None or self.current_cy is None:
-            self.current_cx = float(self.target_cx)
-            self.current_cy = float(self.target_cy)
-        else:
-            dx = self.target_cx - self.current_cx
-            dy = self.target_cy - self.current_cy
-            distance = (dx**2 + dy**2) ** 0.5
-
-            if distance > CONFIG["pan_activation_radius"]:
-                self.current_cx = self.current_cx * (1 - CONFIG["pan_alpha"]) + self.target_cx * CONFIG["pan_alpha"]
-                self.current_cy = self.current_cy * (1 - CONFIG["pan_alpha"]) + self.target_cy * CONFIG["pan_alpha"]
-
         fh, fw = frame.shape[:2]
+        crop = self.tracker.step()
 
-        if self.target_crop_w is not None:
-            if self.current_crop_w is None:
-                self.current_crop_w = self.target_crop_w
-                self.current_crop_h = self.target_crop_h
+        if crop is not None:
+            cx, cy, crop_w, crop_h = crop
+            frame = self.process_frame(frame, cx, cy, crop_w, crop_h)
+        elif self.aspectRatio and self.aspectRatio != "Auto":
+            target_ratio = self.get_target_ratio()
+            if (fw / fh) > target_ratio:
+                crop_w = int(fh * target_ratio)
+                crop_h = fh
             else:
-                self.current_crop_w += (self.target_crop_w - self.current_crop_w) * CONFIG["zoom_alpha"]
-                self.current_crop_h += (self.target_crop_h - self.current_crop_h) * CONFIG["zoom_alpha"]
-
-        if self.current_cx is not None and self.current_cy is not None and self.current_crop_w is not None:
-            frame = self.process_frame(frame, self.current_cx, self.current_cy, int(self.current_crop_w), int(self.current_crop_h))
-        else:
-            if self.aspectRatio and self.aspectRatio != "Auto":
-                target_ratio = self.get_target_ratio()
-                if (fw / fh) > target_ratio:
-                    crop_w = int(fh * target_ratio)
-                    crop_h = fh
-                else:
-                    crop_w = fw
-                    crop_h = int(fw / target_ratio)
-                frame = self.process_frame(frame, fw / 2, fh / 2, crop_w, crop_h)
+                crop_w = fw
+                crop_h = int(fw / target_ratio)
+            frame = self.process_frame(frame, fw / 2, fh / 2, crop_w, crop_h)
 
         out_w = self.last_out_w or self.output_width
         out_h = self.last_out_h or self.output_height
 
-        output_frame = cv2.resize(
-            frame,
-            (out_w, out_h),
-            interpolation=cv2.INTER_AREA
-        )
+        output_frame = cv2.resize(frame, (out_w, out_h), interpolation=cv2.INTER_AREA)
 
         flip_code = None
         if self.mirror_xaxis and self.mirror_yaxis:
@@ -455,17 +206,12 @@ class TabCammy:
             self.virtual_cam_worker.update_frame(output_frame)
 
         preview_frame = cv2.resize(
-            output_frame,
-            (out_w // 2, out_h // 2),
-            interpolation=cv2.INTER_AREA
+            output_frame, (out_w // 2, out_h // 2), interpolation=cv2.INTER_AREA
         )
 
         h, w, ch = preview_frame.shape
         qimg = QtGui.QImage(
-            preview_frame.data,
-            w, h,
-            w * ch,
-            QtGui.QImage.Format.Format_RGB888
+            preview_frame.data, w, h, w * ch, QtGui.QImage.Format.Format_RGB888
         )
 
         self.ui.labelVideoPreview.setPixmap(QtGui.QPixmap.fromImage(qimg))
@@ -502,19 +248,18 @@ class TabCammy:
             self.virtual_cam_worker.stop()
             self.virtual_cam_worker = None
 
-        subprocess.run(["sudo", "rmmod", "v4l2loopback"],
-                       capture_output=True)
+        remove_v4l2loopback(self.log)
 
-        if not ensure_v4l2loopback():
-            print("Virtual camera restart failed.")
+        if not ensure_v4l2loopback(CONFIG["loopback_video_nr"], CONFIG["loopback_card_label"], self.log):
+            self.log("Virtual camera restart failed.")
             self.virtual_cam_enabled = False
             return
 
-        self.virtual_cam_worker = VirtualCamWorker(width, height, int(self.fps))
+        self.virtual_cam_worker = VirtualCamWorker(width, height, int(self.fps), CONFIG["loopback_video_nr"])
         self.virtual_cam_worker.start()
         self.last_out_w = width
         self.last_out_h = height
-        print(f"Virtual cam restarted at {width}x{height}")
+        self.log(f"Virtual cam restarted at {width}x{height}")
 
     def update_settings(self):
         try:

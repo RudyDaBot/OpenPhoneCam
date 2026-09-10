@@ -1,0 +1,98 @@
+"""v4l2loopback device management and the virtual-camera output thread."""
+
+import os
+import subprocess
+import threading
+import time
+
+import cv2
+import pyvirtualcam
+from PyQt6.QtCore import QThread
+
+
+def ensure_v4l2loopback(loopback_video_nr, card_label, log=print):
+    """Make sure a v4l2loopback device exists, creating one via modprobe if needed."""
+    device_path = f"/dev/video{loopback_video_nr}"
+
+    if os.path.exists(device_path):
+        log(f"Using existing loopback device: {device_path}")
+        return True
+
+    log("Creating v4l2loopback device...")
+    try:
+        result = subprocess.run(
+            [
+                "sudo", "modprobe", "v4l2loopback",
+                "devices=3",
+                f"video_nr=0,1,{loopback_video_nr}",
+                f"card_label=\"OBS Virtual Camera\",\"Phone Input\",{card_label}",
+                "exclusive_caps=1",
+            ],
+            capture_output=True, text=True, timeout=10,
+        )
+    except (subprocess.TimeoutExpired, OSError) as e:
+        log(f"modprobe failed to run: {e}")
+        return False
+
+    if result.returncode != 0:
+        log(f"modprobe failed: {result.stderr.strip()}")
+        return False
+
+    time.sleep(0.5)
+    return os.path.exists(device_path)
+
+
+def remove_v4l2loopback(log=print):
+    try:
+        subprocess.run(["sudo", "rmmod", "v4l2loopback"], capture_output=True, timeout=10)
+    except (subprocess.TimeoutExpired, OSError) as e:
+        log(f"rmmod failed to run: {e}")
+
+
+class VirtualCamWorker(QThread):
+    def __init__(self, width, height, fps, device_nr):
+        super().__init__()
+        self.width = width
+        self.height = height
+        self.fps = fps
+        self.device_nr = device_nr
+        self.frame = None
+        self.lock = threading.Lock()
+        self.running = True
+        self.cam = None
+
+    def update_frame(self, frame):
+        with self.lock:
+            self.frame = frame.copy()
+
+    def run(self):
+        self.cam = pyvirtualcam.Camera(
+            width=self.width,
+            height=self.height,
+            fps=self.fps,
+            device=f"/dev/video{self.device_nr}"
+        )
+
+        frame_time = 1 / self.fps
+
+        while self.running:
+            start = time.perf_counter()
+
+            with self.lock:
+                frame = self.frame
+
+            if frame is not None:
+                fh, fw = frame.shape[:2]
+                if fw != self.width or fh != self.height:
+                    frame = cv2.resize(frame, (self.width, self.height), interpolation=cv2.INTER_AREA)
+                self.cam.send(frame)
+
+            elapsed = time.perf_counter() - start
+            sleep_time = max(0, frame_time - elapsed)
+            time.sleep(sleep_time)
+
+        self.cam.close()
+
+    def stop(self):
+        self.running = False
+        self.wait()
