@@ -1,7 +1,10 @@
-"""v4l2loopback device management and the virtual-camera output thread."""
+"""Virtual-camera output thread. v4l2loopback setup only applies on Linux -
+pyvirtualcam picks a native backend (Unity Capture on Windows, OBS's virtual
+cam on macOS) on its own and needs no device path there."""
 
 import os
 import subprocess
+import sys
 import threading
 import time
 
@@ -9,9 +12,17 @@ import cv2
 import pyvirtualcam
 from PyQt6.QtCore import QThread
 
+IS_LINUX = sys.platform.startswith("linux")
+
 
 def ensure_v4l2loopback(loopback_video_nr, card_label, log=print):
-    """Make sure a v4l2loopback device exists, creating one via modprobe if needed."""
+    """Make sure a v4l2loopback device exists, creating one via modprobe if needed.
+
+    No-op (returns True) outside Linux, since v4l2loopback doesn't exist there.
+    """
+    if not IS_LINUX:
+        return True
+
     device_path = f"/dev/video{loopback_video_nr}"
 
     if os.path.exists(device_path):
@@ -43,6 +54,8 @@ def ensure_v4l2loopback(loopback_video_nr, card_label, log=print):
 
 
 def remove_v4l2loopback(log=print):
+    if not IS_LINUX:
+        return
     try:
         subprocess.run(["sudo", "rmmod", "v4l2loopback"], capture_output=True, timeout=10)
     except (subprocess.TimeoutExpired, OSError) as e:
@@ -66,12 +79,10 @@ class VirtualCamWorker(QThread):
             self.frame = frame.copy()
 
     def run(self):
-        self.cam = pyvirtualcam.Camera(
-            width=self.width,
-            height=self.height,
-            fps=self.fps,
-            device=f"/dev/video{self.device_nr}"
-        )
+        camera_kwargs = dict(width=self.width, height=self.height, fps=self.fps)
+        if IS_LINUX:
+            camera_kwargs["device"] = f"/dev/video{self.device_nr}"
+        self.cam = pyvirtualcam.Camera(**camera_kwargs)
 
         frame_time = 1 / self.fps
 
