@@ -3,6 +3,9 @@ import subprocess
 from PyQt6 import QtCore
 import shlex
 import time
+from pathlib import Path
+
+SRC_DIR = Path(__file__).resolve().parent
 
 
 class TabMain(QtCore.QObject):
@@ -29,7 +32,7 @@ class TabMain(QtCore.QObject):
         """Load device model -> name mapping from CSV"""
         device_map = {}
         try:
-            with open("devices.csv", "r") as f:
+            with open(SRC_DIR / "devices.csv", "r") as f:
                 reader = csv.DictReader(f)
                 for row in reader:
                     device_map[row["model"]] = row["name"]

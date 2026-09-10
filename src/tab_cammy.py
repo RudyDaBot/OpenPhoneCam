@@ -8,6 +8,9 @@ import threading
 import time
 import subprocess
 import os
+from pathlib import Path
+
+SRC_DIR = Path(__file__).resolve().parent
 
 CONFIG = {
     "inference_size": (416, 234),
@@ -195,7 +198,7 @@ class TabCammy:
         self.ui.checkBoxMirror_xaxis.stateChanged.connect(self.update_mirror)
         self.ui.checkBoxMirror_yaxis.stateChanged.connect(self.update_mirror)
 
-        self.model = YOLO("model.pt")
+        self.model = YOLO(str(SRC_DIR / "model.pt"))
         self.inference_size = CONFIG["inference_size"]
 
         self.target_cx = None
