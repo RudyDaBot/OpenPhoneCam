@@ -9,24 +9,24 @@ import time
 import subprocess
 import os
 
-device_index = 0
-
 CONFIG = {
     "inference_size": (416, 234),
     "face_y_bias": 0.35,
-    "history_size": 5,
+    "history_size": 10,
     "max_misses": 5,
     "max_jump_fraction": 0.12,
-    "pan_activation_radius": 5,
-    "pan_alpha": 0.06,
+    "pan_activation_radius": 6,
+    "pan_alpha": 0.15,
     "target_face_fraction": 0.2,
-    "zoom_alpha": 0.04,
-    "crop_min_fraction": 0.1,
+    "zoom_alpha": 0.1,
+    "crop_min_fraction": 0.2,
     "crop_max_fraction": 0.95,
     "loopback_video_nr": 10,
     "loopback_card_label": "OpenPhoneCam",
+    "device_index": 1,
 }
 
+device_index = CONFIG["device_index"]
 
 def ensure_v4l2loopback():
     device_path = f"/dev/video{CONFIG['loopback_video_nr']}"
@@ -39,9 +39,9 @@ def ensure_v4l2loopback():
     result = subprocess.run(
         [
             "sudo", "modprobe", "v4l2loopback",
-            "devices=1",
-            f"video_nr={CONFIG['loopback_video_nr']}",
-            f"card_label={CONFIG['loopback_card_label']}",
+            "devices=3",
+            f"video_nr=0,1,{CONFIG['loopback_video_nr']}",
+            f"card_label=\"OBS Virtual Camera\",\"Phone Input\",{CONFIG['loopback_card_label']}",
             "exclusive_caps=1",
         ]
     )
@@ -132,7 +132,7 @@ class VirtualCamWorker(QThread):
             width=self.width,
             height=self.height,
             fps=self.fps,
-            fmt=pyvirtualcam.PixelFormat.RGB
+            device=f"/dev/video{CONFIG['loopback_video_nr']}"
         )
 
         frame_time = 1 / self.fps

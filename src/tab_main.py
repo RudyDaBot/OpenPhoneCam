@@ -1,5 +1,6 @@
-from PyQt6 import QtCore
+import csv
 import subprocess
+from PyQt6 import QtCore
 import shlex
 import time
 
@@ -8,6 +9,7 @@ class TabMain(QtCore.QObject):
     def __init__(self, ui):
         super().__init__(ui)
         self.ui = ui
+        self.device_map = self.load_device_map()
 
         self.scrcpyProcess = None
         self.connected_serial = None
@@ -23,10 +25,36 @@ class TabMain(QtCore.QObject):
         self.ui.buttonStopScrcpy.clicked.connect(self.stop_scrcpy)
         self.ui.switchToTCPIP.clicked.connect(self.switch_scrcpy_tcp_ip)
 
+    def load_device_map(self):
+        """Load device model -> name mapping from CSV"""
+        device_map = {}
+        try:
+            with open("devices.csv", "r") as f:
+                reader = csv.DictReader(f)
+                for row in reader:
+                    device_map[row["model"]] = row["name"]
+        except FileNotFoundError:
+            print("Warning: devices.csv not found")
+        return device_map
+
+    def get_phone_name(self, serial):
+        """Get marketing name for phone via ADB"""
+        try:
+            model = subprocess.run(
+                ["adb", "-s", serial, "shell", "getprop", "ro.product.model"],
+                capture_output=True, text=True, timeout=5
+            ).stdout.strip()
+            return self.device_map.get(model, model)
+        except Exception as e:
+            return "Unknown Device"
+
     def log(self, text):
         self.ui.textTerminal.append(text)
 
     def read_process_output(self, process):
+        if not process or process.state() == QtCore.QProcess.ProcessState.NotRunning:
+            return
+        
         out = process.readAllStandardOutput().data().decode(errors="replace")
         err = process.readAllStandardError().data().decode(errors="replace")
         if out:
@@ -46,15 +74,19 @@ class TabMain(QtCore.QObject):
             parts = line.split()
             if len(parts) >= 1:
                 serial = parts[0]
-                self.ui.listADBDevices.addItem(serial)
+                device_name = self.get_phone_name(serial)
+                display_text = f"{device_name} ({serial})"
+                self.ui.listADBDevices.addItem(display_text)
 
     def connect_to_device(self):
         item = self.ui.listADBDevices.currentItem()
         if not item:
             self.log("No device selected.")
             return
-        self.connected_serial = item.text()
-        self.log(f"Connected to {self.connected_serial}")
+        text = item.text()
+        serial = text.split("(")[-1].rstrip(")")
+        self.connected_serial = serial
+        self.log(f"Connected to {text}")
         self.refreshTimer.start()
 
     def disconnect_device(self):
@@ -111,7 +143,7 @@ class TabMain(QtCore.QObject):
             self.log("No device selected.")
             return
 
-        serial = self.connected_serial or item.text()
+        serial = self.connected_serial or item.text().split("(")[-1].rstrip(")")
         arguments = ["-s", serial] + self.get_extra_options()
 
         self.scrcpyProcess = QtCore.QProcess(self.ui)
@@ -130,9 +162,14 @@ class TabMain(QtCore.QObject):
 
         self.log(f"scrcpy started: scrcpy {' '.join(arguments)}")
 
-
     def on_scrcpy_finished(self):
-        self.log(f"scrcpy finished")
+        if self.scrcpyProcess:
+            try:
+                self.scrcpyProcess.readyReadStandardOutput.disconnect()
+                self.scrcpyProcess.readyReadStandardError.disconnect()
+            except:
+                pass
+        self.log("scrcpy finished")
         self.scrcpyProcess = None
 
     def stop_scrcpy(self):
@@ -148,7 +185,7 @@ class TabMain(QtCore.QObject):
         if not item and not self.connected_serial:
             self.log("No device selected for TCP/IP switch.")
             return
-        serial = self.connected_serial or item.text()
+        serial = self.connected_serial or item.text().split("(")[-1].rstrip(")")
         try:
             self.log(f"Enabling adb tcpip on {serial}...")
             subprocess.run(["adb", "-s", serial, "tcpip", "5555"], check=True, capture_output=True, text=True, timeout=6)
@@ -160,10 +197,15 @@ class TabMain(QtCore.QObject):
         completed = subprocess.run(["adb", "-s", serial, "shell", "ip", "route", "get", "1"], capture_output=True, text=True, timeout=3)
         out = completed.stdout or completed.stderr or ""
         tokens = out.split()
+        ip = None
         for i, t in enumerate(tokens):
             if t == "src" and i + 1 < len(tokens):
                 ip = tokens[i + 1]
                 break
+        
+        if not ip:
+            self.log("Failed to get device IP address")
+            return
             
         addr = f"{ip}:5555"
         self.log(f"Connecting to {addr}...")
@@ -178,7 +220,7 @@ class TabMain(QtCore.QObject):
         for i in range(self.ui.listADBDevices.count()):
             txt = self.ui.listADBDevices.item(i).text()
             if addr in txt or txt.startswith(ip + ":"):
-                found_serial = txt
+                found_serial = txt.split("(")[-1].rstrip(")")
                 break
         if not found_serial:
             found_serial = addr
@@ -187,4 +229,3 @@ class TabMain(QtCore.QObject):
         self.stop_scrcpy()
         self.start_scrcpy()
         self.list_adb_devices()
-
