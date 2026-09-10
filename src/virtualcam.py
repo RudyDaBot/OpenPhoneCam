@@ -14,6 +14,11 @@ from PyQt6.QtCore import QThread
 
 IS_LINUX = sys.platform.startswith("linux")
 
+# Shared with tab_main.py (which needs it to build --v4l2-sink=/dev/videoN
+# for scrcpy) so the sink device number and the one TabCammy reads with
+# OpenCV can never drift apart.
+DEFAULT_LOOPBACK_VIDEO_NR = 10
+
 
 def ensure_v4l2loopback(loopback_video_nr, card_label, log=print):
     """Make sure a v4l2loopback device exists, creating one via modprobe if needed.
