@@ -6,9 +6,14 @@ from pathlib import Path
 
 from tracking import YoloWorker, FaceTracker
 from virtualcam import ensure_v4l2loopback, remove_v4l2loopback, VirtualCamWorker
+from config import load_config
 
 SRC_DIR = Path(__file__).resolve().parent
 
+# Tuning constants for the tracker/virtual-cam pipeline. For settings that
+# depend on the user's machine (e.g. which local video device the phone feed
+# shows up on), see config.json / config.py instead - those shouldn't require
+# editing this file.
 CONFIG = {
     "inference_size": (416, 234),
     "face_y_bias": 0.35,
@@ -23,10 +28,10 @@ CONFIG = {
     "crop_max_fraction": 0.95,
     "loopback_video_nr": 10,
     "loopback_card_label": "OpenPhoneCam",
-    "device_index": 1,
 }
 
-device_index = CONFIG["device_index"]
+USER_CONFIG = load_config()
+device_index = USER_CONFIG["device_index"]
 
 
 class TabCammy:
@@ -34,6 +39,11 @@ class TabCammy:
         self.ui = ui
 
         cap = cv2.VideoCapture(device_index)
+        if not cap.isOpened():
+            self.log(
+                f"Warning: device_index {device_index} (config.json) didn't open on startup. "
+                "Run scripts/list_cameras.py to find the right index for this machine."
+            )
         self.maxFPS = cap.get(cv2.CAP_PROP_FPS) or 30
         self.maxW = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         self.maxH = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
@@ -86,7 +96,10 @@ class TabCammy:
         self.cap = cv2.VideoCapture(device_index)
 
         if not self.cap.isOpened():
-            self.log(f"Failed to open camera at index {device_index}.")
+            self.log(
+                f"Failed to open camera at device_index {device_index} (from config.json). "
+                "Run scripts/list_cameras.py to find the right index for this machine."
+            )
             self.cap = None
             return
 

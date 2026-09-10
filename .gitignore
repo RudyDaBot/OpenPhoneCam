@@ -218,3 +218,6 @@ __marimo__/
 # testfile we use in order to test out different fucntions before i shove it into the code
 testFileDontPush.py
 tab_cammy_old.py
+
+# Per-machine local settings (device_index etc.) - not shared across machines
+src/config.json
