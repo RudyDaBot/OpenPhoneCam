@@ -205,8 +205,6 @@ scripts/           setup and helper scripts
 docs/              v4l2loopback details
 ```
 
-[`CLAUDE.md`](CLAUDE.md) has the design rules and the traps to avoid.
-
 ## License
 
 Copyright (c) 2026 Rudraksh Tiku, Vedant Jain

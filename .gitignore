@@ -221,3 +221,7 @@ tab_cammy_old.py
 
 # Per-machine local settings (device_index etc.) - not shared across machines
 src/config.json
+
+# Private notes, kept off GitHub
+CLAUDE.md
+handoff.md
