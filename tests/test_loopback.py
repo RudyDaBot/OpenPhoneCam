@@ -8,7 +8,7 @@ from loopback import (
     build_modprobe_command,
     ensure_v4l2loopback,
     is_loopback,
-    set_close_on_exec,
+    build_output_args,
 )
 
 
@@ -96,14 +96,9 @@ def test_failed_modprobe_points_to_sudoers_script(fake_sysfs):
     assert "setup_v4l2loopback_sudoers.sh" in logs[-1]
 
 
-@pytest.mark.skipif(not loopback.IS_LINUX, reason="needs /proc")
-def test_handles_on_the_device_stop_being_inheritable(tmp_path):
-    path = tmp_path / "video10"
-    path.touch()
-    fd = os.open(path, os.O_RDONLY)
-    try:
-        os.set_inheritable(fd, True)
-        set_close_on_exec(str(path.resolve()))
-        assert not os.get_inheritable(fd)
-    finally:
-        os.close(fd)
+def test_output_frames_are_passed_to_the_device_as_they_come():
+    args = build_output_args(1920, 1080, 30, "/dev/video10")
+
+    assert args[args.index("-video_size") + 1] == "1920x1080"
+    assert args[args.index("-i") + 1] == "pipe:0"
+    assert args[-3:] == ["-f", "v4l2", "/dev/video10"]

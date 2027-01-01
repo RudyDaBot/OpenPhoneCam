@@ -4,7 +4,6 @@ tab can use it without importing cv2 and the tests can run without hardware.
 Everything here is Linux-only; callers gate on IS_LINUX.
 """
 
-import os
 import subprocess
 import sys
 import time
@@ -38,19 +37,16 @@ def is_loopback(video_nr, sysfs=SYSFS_VIDEO_DIR):
     return node.exists() and "virtual" in node.resolve().parts
 
 
-def set_close_on_exec(path, fd_dir="/proc/self/fd"):
-    """Stop child processes inheriting this process's open handles on `path`.
-
-    pyvirtualcam opens the output device without close-on-exec. A child that
-    inherits it (scrcpy, an adb poll) keeps the device busy after we close it,
-    and the virtual camera then fails to restart.
-    """
-    for name in os.listdir(fd_dir):
-        try:
-            if os.readlink(os.path.join(fd_dir, name)) == path:
-                os.set_inheritable(int(name), False)
-        except OSError:  # closed since it was listed
-            pass
+def build_output_args(width, height, fps, device):
+    """ffmpeg arguments that pass raw I420 frames from stdin into `device`."""
+    return [
+        "-hide_banner", "-loglevel", "error",
+        "-probesize", "32", "-analyzeduration", "0",
+        "-f", "rawvideo", "-pix_fmt", "yuv420p", "-video_size", f"{width}x{height}",
+        "-framerate", str(fps), "-i", "pipe:0",
+        # copy: re-wrapping the raw frames would hold one back.
+        "-c:v", "copy", "-f", "v4l2", device,
+    ]
 
 
 def build_modprobe_command(devices):

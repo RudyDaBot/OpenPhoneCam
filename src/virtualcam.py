@@ -1,15 +1,63 @@
-"""Virtual-camera output thread. pyvirtualcam picks a native backend (Unity
-Capture on Windows, OBS's virtual cam on macOS) on its own and needs a device
-path only on Linux. Loopback setup lives in loopback.py."""
+"""Virtual-camera output thread.
 
+On Linux, frames are piped to ffmpeg, which writes the v4l2loopback device.
+Windows and macOS have no such device, so there pyvirtualcam picks a native
+backend (Unity Capture or OBS's virtual cam).
+"""
+
+import subprocess
+import tempfile
 import threading
 import time
 
 import cv2
-import pyvirtualcam
 from PySide6.QtCore import QThread, Signal
 
-from loopback import IS_LINUX, device_path, set_close_on_exec
+from loopback import IS_LINUX, build_output_args, device_path
+
+
+class FfmpegCamera:
+    """A v4l2loopback device fed through ffmpeg. Takes RGB frames."""
+
+    def __init__(self, width, height, fps, device):
+        # I420 needs even dimensions.
+        self.width, self.height = width - width % 2, height - height % 2
+        # A file, not a pipe: nothing reads it until ffmpeg has gone.
+        self.errors = tempfile.TemporaryFile()
+        self.process = subprocess.Popen(
+            ["ffmpeg", *build_output_args(self.width, self.height, fps, device)],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=self.errors,
+        )
+
+    def send(self, frame):
+        # Converting here is far cheaper than leaving it to ffmpeg.
+        yuv = cv2.cvtColor(frame[:self.height, :self.width], cv2.COLOR_RGB2YUV_I420)
+        try:
+            self.process.stdin.write(yuv)
+            self.process.stdin.flush()
+        except OSError:
+            raise RuntimeError(self._why_it_stopped()) from None
+
+    def _why_it_stopped(self):
+        self.process.wait()
+        self.errors.seek(0)
+        lines = self.errors.read().decode(errors="replace").strip().splitlines()
+        return lines[0] if lines else f"ffmpeg exited with code {self.process.returncode}"
+
+    def kill(self):
+        self.process.kill()
+
+    def close(self):
+        try:
+            self.process.stdin.close()
+        except OSError:  # it has already gone
+            pass
+        try:
+            self.process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait()
+        self.errors.close()
 
 
 class VirtualCamWorker(QThread):
@@ -36,15 +84,19 @@ class VirtualCamWorker(QThread):
         try:
             self._send_frames()
         except Exception as e:
-            self.failed.emit(str(e))
+            # Stopping can cut a write short; that isn't a failure.
+            if self.running:
+                self.failed.emit(str(e))
+
+    def _open_camera(self):
+        if IS_LINUX:
+            return FfmpegCamera(self.width, self.height, self.fps, device_path(self.device_nr))
+        import pyvirtualcam
+
+        return pyvirtualcam.Camera(width=self.width, height=self.height, fps=self.fps)
 
     def _send_frames(self):
-        camera_kwargs = dict(width=self.width, height=self.height, fps=self.fps)
-        if IS_LINUX:
-            camera_kwargs["device"] = device_path(self.device_nr)
-        self.cam = pyvirtualcam.Camera(**camera_kwargs)
-        if IS_LINUX:
-            set_close_on_exec(camera_kwargs["device"])
+        self.cam = self._open_camera()
 
         frame_time = 1 / self.fps
         try:
@@ -67,4 +119,7 @@ class VirtualCamWorker(QThread):
 
     def stop(self):
         self.running = False
+        # A stalled ffmpeg would leave the thread stuck in a write.
+        if not self.wait(3000) and isinstance(self.cam, FfmpegCamera):
+            self.cam.kill()
         self.wait()

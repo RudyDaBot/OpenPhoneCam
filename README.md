@@ -15,7 +15,8 @@ virtual-cam pipeline is wired end to end now. Expect rough edges.
 2. The app reads frames from that device with OpenCV, runs the YuNet face detector to
    find a face, and smoothly pans/crops/zooms to keep it framed (toggle this
    with the Center Stage checkbox).
-3. The processed frame is pushed to a virtual camera via `pyvirtualcam`, so
+3. The processed frame is pushed to a virtual camera (through `ffmpeg` on
+   Linux, which must be installed, and `pyvirtualcam` elsewhere), so
    any app that lets you pick a webcam (browser, Zoom, OBS, etc.) can use it.
 
 On Linux, step 1/3 need a `v4l2loopback` kernel module device; see
@@ -161,10 +162,10 @@ docs/
 
 ## License
 
-Copyright (C) 2026 Rudraksh Tiku, Vedant Jain
+Copyright (c) 2026 Rudraksh Tiku, Vedant Jain
 
-Licensed under the GNU Affero General Public License v3.0 (AGPL-3.0). See
-[`LICENSE`](LICENSE).
+OpenPhoneCam's own code is under the [MIT License](LICENSE). The libraries and
+programs it uses keep their own licenses.
 
 Face detection uses the [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet)
 model by Shiqi Yu (MIT), in `src/face_detection_yunet_2023mar.onnx`.
