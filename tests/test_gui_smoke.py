@@ -471,3 +471,76 @@ def test_the_decoding_chip_is_always_shown(tab_without_phone, bare_main_window):
     tab.failed_chips.add(second)
     tab._show_decoder()
     assert label.text() == "Decoder: CPU"
+
+
+def test_android_below_12_warns_and_refuses_capture(tab_without_phone, bare_main_window, monkeypatch):
+    from capture import CaptureControl
+    from process import CommandResult
+
+    tab, window = tab_without_phone, bare_main_window
+    camera = FakeCamera()
+    CaptureControl(window.buttonCapture, tab, camera)
+    tab.connected_serial = "OLDPHONE"
+    tab._states = {"OLDPHONE": "device"}
+    tab._show_cameras("OLDPHONE", CommandResult(returncode=0, stdout=(
+        "--camera-id=0 (back, 1920x1080, fps={30})\n - 1920x1080\n"
+    )))
+    assert tab.cameras
+
+    # Android 10 arrives: clears cameras, disables Start Capture, warns in status bar.
+    tab._show_device_name("OLDPHONE", CommandResult(
+        returncode=0, stdout="manufacturer=samsung\nmodel=SM-A750F\nsdk=29\nrelease=10\n"
+    ))
+    assert tab.cameras == {}
+    assert window.comboCamera.placeholderText() == "Android 12+ required"
+    assert not window.buttonCapture.isEnabled()
+    assert "Android 12 or newer" in window.buttonCapture.toolTip()
+    assert "Android 10 (API 29)" in window.statusbar.currentMessage()
+
+    # Even if start_scrcpy is called directly, it refuses outright.
+    monkeypatch.setattr(tab, "_v4l2_sink", lambda: pytest.fail("should refuse before loopback"))
+    tab.start_scrcpy()
+    assert tab.scrcpyProcess is None
+
+    # Late camera listing from before the SDK arrived is ignored.
+    tab._show_cameras("OLDPHONE", CommandResult(returncode=0, stdout=(
+        "--camera-id=0 (back, 1920x1080, fps={30})\n - 1920x1080\n"
+    )))
+    assert tab.cameras == {}
+
+    # Switching to an Android 12+ phone re-enables capture and clears the placeholder.
+    monkeypatch.setattr(tab, "load_cameras", lambda: None)
+    monkeypatch.setattr(tab, "load_lenses", lambda: None)
+    monkeypatch.setattr(tab, "refresh_battery", lambda: None)
+    tab.android_versions["NEWPHONE"] = (37, "17")
+    tab.select_device("NEWPHONE")
+    assert window.buttonCapture.isEnabled()
+    assert window.buttonCapture.toolTip() == ""
+    assert window.comboCamera.placeholderText() == ""
+
+
+def test_screen_attention_warns_without_blocking(tab_without_phone, bare_main_window):
+    from process import CommandResult
+
+    tab, window = tab_without_phone, bare_main_window
+    tab.connected_serial = "S24"
+    tab._states = {"S24": "device"}
+    tab._show_device_name("S24", CommandResult(
+        returncode=0,
+        stdout=(
+            "manufacturer=samsung\ndefault=Galaxy S24\nsdk=37\nrelease=17\n"
+            "intelligent_sleep=1\nadaptive_sleep=1\n"
+        ),
+    ))
+    assert tab.screen_attention["S24"] is True
+    assert "Keep screen on while viewing" in window.statusbar.currentMessage()
+    assert window.buttonCapture.isEnabled()  # warning only, not a refusal
+
+    tab._show_device_name("S24", CommandResult(
+        returncode=0,
+        stdout=(
+            "manufacturer=samsung\ndefault=Galaxy S24\nsdk=37\nrelease=17\n"
+            "intelligent_sleep=0\nadaptive_sleep=0\n"
+        ),
+    ))
+    assert tab.screen_attention["S24"] is False

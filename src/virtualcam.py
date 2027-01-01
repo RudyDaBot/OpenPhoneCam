@@ -8,7 +8,6 @@ backend (Unity Capture or OBS's virtual cam).
 import subprocess
 import tempfile
 import threading
-import time
 
 import cv2
 from PySide6.QtCore import QThread, Signal
@@ -17,7 +16,7 @@ from loopback import IS_LINUX, build_output_args, device_path
 
 
 class FfmpegCamera:
-    """A v4l2loopback device fed through ffmpeg. Takes RGB frames."""
+    """A v4l2loopback device fed through ffmpeg. Takes BGR frames."""
 
     def __init__(self, width, height, fps, device):
         # I420 needs even dimensions.
@@ -31,7 +30,7 @@ class FfmpegCamera:
 
     def send(self, frame):
         # Converting here is far cheaper than leaving it to ffmpeg.
-        yuv = cv2.cvtColor(frame[:self.height, :self.width], cv2.COLOR_RGB2YUV_I420)
+        yuv = cv2.cvtColor(frame[:self.height, :self.width], cv2.COLOR_BGR2YUV_I420)
         try:
             self.process.stdin.write(yuv)
             self.process.stdin.flush()
@@ -70,14 +69,15 @@ class VirtualCamWorker(QThread):
         self.fps = fps
         self.device_nr = device_nr
         self.frame = None
-        self.lock = threading.Lock()
+        self.condition = threading.Condition()
         self.running = True
         self.cam = None
 
     def update_frame(self, frame):
-        """The caller hands `frame` over and must not change it afterwards."""
-        with self.lock:
+        """The caller hands a BGR `frame` over and must not change it afterwards."""
+        with self.condition:
             self.frame = frame
+            self.condition.notify()
 
     def run(self):
         # An exception escaping a QThread would stop it without the app knowing.
@@ -97,28 +97,29 @@ class VirtualCamWorker(QThread):
 
     def _send_frames(self):
         self.cam = self._open_camera()
-
-        frame_time = 1 / self.fps
         try:
             while self.running:
-                start = time.perf_counter()
-
-                with self.lock:
+                with self.condition:
+                    while self.running and self.frame is None:
+                        self.condition.wait()
+                    if not self.running:
+                        break
                     frame = self.frame
+                    self.frame = None
 
-                if frame is not None:
-                    fh, fw = frame.shape[:2]
-                    if fw != self.width or fh != self.height:
-                        frame = cv2.resize(frame, (self.width, self.height), interpolation=cv2.INTER_AREA)
-                    self.cam.send(frame)
-
-                elapsed = time.perf_counter() - start
-                time.sleep(max(0, frame_time - elapsed))
+                fh, fw = frame.shape[:2]
+                if fw != self.width or fh != self.height:
+                    frame = cv2.resize(frame, (self.width, self.height), interpolation=cv2.INTER_AREA)
+                if not IS_LINUX:
+                    frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                self.cam.send(frame)
         finally:
             self.cam.close()
 
     def stop(self):
-        self.running = False
+        with self.condition:
+            self.running = False
+            self.condition.notify_all()
         # A stalled ffmpeg would leave the thread stuck in a write.
         if not self.wait(3000) and isinstance(self.cam, FfmpegCamera):
             self.cam.kill()

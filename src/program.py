@@ -3,6 +3,7 @@ import threading
 import traceback
 from pathlib import Path
 
+import cv2
 from PySide6.QtWidgets import QApplication, QMainWindow
 
 import theme
@@ -81,6 +82,9 @@ def install_excepthook(window):
 
 
 if __name__ == "__main__":
+    # OpenCV's default 12-thread pool thrashes badly at 1440p/4K (800k+
+    # preemptions on one worker in profiling); 4 threads is faster and far leaner.
+    cv2.setNumThreads(4)
     app = QApplication(sys.argv)
     theme.apply(app)
     window = MainWindow()

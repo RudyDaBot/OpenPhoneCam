@@ -26,7 +26,7 @@ def test_ffmpeg_reads_the_pipe_and_writes_the_device():
         assert args[args.index("-hwaccel") + 1] == chip.api
         assert ("-hwaccel_device" in args) == bool(chip.device)
         assert args[args.index("-i") + 1] == "/tmp/x/video"
-        assert args[-3:] == ["-f", "v4l2", "/dev/video1"]
+        assert args[-5:] == ["-threads:v", "1", "-f", "v4l2", "/dev/video1"]
         assert "low_delay" in args and "nobuffer" not in args
 
 

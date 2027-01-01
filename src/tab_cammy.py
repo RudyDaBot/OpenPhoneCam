@@ -40,6 +40,7 @@ SRC_DIR = Path(__file__).resolve().parent
 # editing this file.
 CONFIG = {
     "inference_width": 416,
+    "inference_fps": 10,
     "face_confidence": 0.7,
     "face_y_bias": 0.35,
     "history_size": 3,
@@ -99,6 +100,7 @@ class TabCammy:
         self._last_status_text = None
 
         self.timer = QtCore.QTimer()
+        self.timer.setTimerType(QtCore.Qt.TimerType.PreciseTimer)
         self.timer.timeout.connect(self.update_frame)
 
         choices.wire(
@@ -205,7 +207,8 @@ class TabCammy:
         self.frame_size = (actual_width, actual_height)
 
         self.face_worker = FaceWorker(
-            CONFIG["inference_width"], CONFIG["face_confidence"], CONFIG["face_y_bias"]
+            CONFIG["inference_width"], CONFIG["face_confidence"],
+            CONFIG["face_y_bias"], CONFIG["inference_fps"],
         )
         self.face_worker.detection_ready.connect(self.on_detection)
         self.face_worker.failed.connect(self.on_tracking_failed)
@@ -270,31 +273,37 @@ class TabCammy:
             return
         measured_fps = self.frame_meter.tick(time.monotonic())
 
-        frame = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
-
+        # Keep frames in BGR: full-frame BGR->RGB at 4K wastes ~5 ms and 25 MB
+        # every frame, while the preview thumbnail converts in ~6 microseconds.
         if self.face_worker is not None and self.center_stage_enabled:
             self.face_worker.update_frame(frame_bgr)
 
-        fh, fw = frame.shape[:2]
+        fh, fw = frame_bgr.shape[:2]
         crop = self.tracker.step() if self.center_stage_enabled else None
 
         tracking_state = None
         if crop is not None:
             cx, cy, crop_w, crop_h = crop
-            frame = self._apply_crop(frame, cx, cy, crop_w, crop_h)
+            frame = self._apply_crop(frame_bgr, cx, cy, crop_w, crop_h)
             tracking_state = "Tracking"
         else:
             target_ratio = parse_aspect_ratio(self.aspectRatio)
             if target_ratio is not None:
                 crop_w, crop_h = compute_output_dims(fw, fh, target_ratio)
-                frame = self._apply_crop(frame, fw / 2, fh / 2, crop_w, crop_h)
+                frame = self._apply_crop(frame_bgr, fw / 2, fh / 2, crop_w, crop_h)
+            else:
+                frame = frame_bgr
             if self.center_stage_enabled:
                 tracking_state = "No face detected"
 
         out_w = self.last_out_w or self.output_width
         out_h = self.last_out_h or self.output_height
 
-        output_frame = cv2.resize(frame, (out_w, out_h), interpolation=cv2.INTER_AREA)
+        # Skip resize when dimensions already match: INTER_AREA at 4K->4K wastes ~8 ms.
+        if (frame.shape[1], frame.shape[0]) != (out_w, out_h):
+            output_frame = cv2.resize(frame, (out_w, out_h), interpolation=cv2.INTER_AREA)
+        else:
+            output_frame = frame
 
         flip_code = None
         if self.mirror_xaxis and self.mirror_yaxis:
@@ -340,9 +349,10 @@ class TabCammy:
         # what is left is still at least twice the preview size.
         step = max(1, frame.shape[1] // (2 * max(1, size[0])))
         frame = frame[::step, ::step]
-        small = np.ascontiguousarray(cv2.resize(
+        small = cv2.resize(
             frame, (max(1, size[0]), max(1, size[1])), interpolation=cv2.INTER_LINEAR
-        ))
+        )
+        small = np.ascontiguousarray(cv2.cvtColor(small, cv2.COLOR_BGR2RGB))
         h, w, ch = small.shape
         image = QtGui.QImage(small.data, w, h, w * ch, QtGui.QImage.Format.Format_RGB888)
         label.setPixmap(QtGui.QPixmap.fromImage(image))
@@ -421,9 +431,8 @@ class TabCammy:
         if directory is None:
             return
         path = directory / timestamped_filename("screenshot", "png")
-        bgr = cv2.cvtColor(self.last_output_frame, cv2.COLOR_RGB2BGR)
         try:
-            saved = cv2.imwrite(str(path), bgr)
+            saved = cv2.imwrite(str(path), self.last_output_frame)
         except cv2.error as e:
             self.log(f"Screenshot failed: {e}")
             return
@@ -474,9 +483,8 @@ class TabCammy:
         if due:
             if (frame.shape[1], frame.shape[0]) != self.recording_size:
                 frame = cv2.resize(frame, self.recording_size, interpolation=cv2.INTER_AREA)
-            bgr = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
             for _ in range(due):
-                self.recording_writer.write(bgr)
+                self.recording_writer.write(frame)
             self.recording_frames += due
 
     def stop_recording(self):

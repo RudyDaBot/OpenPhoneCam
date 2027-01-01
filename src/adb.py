@@ -12,6 +12,7 @@ _NOISE_PREFIXES = ("* daemon", "List of devices")
 DEFAULT_BITRATE = "40M"
 DEFAULT_SIZE = "1920x1080"
 DEFAULT_FPS = "30"
+MIN_CAMERA_SDK = 31  # Android 12; scrcpy rejects camera mirroring below this
 
 _CAMERA_LINE = re.compile(r"--camera-id=(\S+)\s*(?:\((.*)\))?")
 _CAMERA_FPS = re.compile(r"fps=[\[{]([^\]}]*)[\]}]")
@@ -73,7 +74,11 @@ DEVICE_NAME_COMMAND = (
     "echo marketname=$(getprop ro.product.marketname);"
     "echo marketing=$(getprop ro.config.marketing_name);"
     "echo default=$(settings get global default_device_name);"
-    "echo model=$(getprop ro.product.model)"
+    "echo model=$(getprop ro.product.model);"
+    "echo sdk=$(getprop ro.build.version.sdk);"
+    "echo release=$(getprop ro.build.version.release);"
+    "echo intelligent_sleep=$(settings get system intelligent_sleep_mode);"
+    "echo adaptive_sleep=$(settings get secure adaptive_sleep)"
 )
 
 
@@ -91,6 +96,43 @@ def parse_device_name(stdout):
     if name and maker and not name.lower().startswith(maker.lower()):
         name = f"{maker[0].upper()}{maker[1:]} {name}"
     return name
+
+
+def parse_android_version(stdout):
+    """DEVICE_NAME_COMMAND output -> (sdk_int, release_str), or None."""
+    values = {}
+    for line in stdout.splitlines():
+        key, sep, text = line.strip().partition("=")
+        if sep and text and text != "null":
+            values[key] = text
+    try:
+        sdk = int(values["sdk"])
+    except (KeyError, ValueError):
+        return None
+    return sdk, values.get("release", "")
+
+
+def unsupported_android_message(version):
+    """User-facing refusal text if `version` (sdk, release) predates Android 12."""
+    if not version or version[0] >= MIN_CAMERA_SDK:
+        return None
+    sdk, release = version
+    found = f"Android {release} (API {sdk})" if release else f"API {sdk}"
+    return (
+        "Android 12 or newer is required for camera mirroring; "
+        f"this phone is running {found}."
+    )
+
+
+def parse_screen_attention(stdout):
+    """True if DEVICE_NAME_COMMAND shows Samsung 'Keep screen on while viewing'
+    (intelligent_sleep_mode) or AOSP Screen attention (adaptive_sleep) is on."""
+    values = {}
+    for line in stdout.splitlines():
+        key, sep, text = line.strip().partition("=")
+        if sep and text and text != "null":
+            values[key] = text
+    return any(values.get(k) == "1" for k in ("intelligent_sleep", "adaptive_sleep"))
 
 
 _HAL_CAMERA = re.compile(r"Camera HAL device \S+/(\d+) .*(static information|dumpState)")

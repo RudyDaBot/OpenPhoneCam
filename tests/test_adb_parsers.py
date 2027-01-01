@@ -4,6 +4,9 @@ from adb import (
     parse_camera_sizes,
     parse_device_models,
     parse_device_name,
+    parse_android_version,
+    parse_screen_attention,
+    unsupported_android_message,
     name_cameras,
     hidden_lenses,
     lens_kind,
@@ -119,6 +122,36 @@ def test_device_name_falls_back_to_model_without_repeating_the_maker():
     assert parse_device_name("manufacturer=Google\ndefault=null\nmodel=Pixel 8\n") == "Google Pixel 8"
     assert parse_device_name("manufacturer=OnePlus\nmarketname=OnePlus 12\n") == "OnePlus 12"
     assert parse_device_name("") is None
+
+
+def test_parse_android_version():
+    assert parse_android_version("model=SM-A750F\nsdk=29\nrelease=10\n") == (29, "10")
+    assert parse_android_version("sdk=37\nrelease=null\n") == (37, "")
+    assert parse_android_version("sdk=nope\nrelease=10\n") is None
+    assert parse_android_version("model=SM-A750F\n") is None
+
+
+def test_unsupported_android_message():
+    assert unsupported_android_message(None) is None
+    assert unsupported_android_message((31, "12")) is None
+    assert unsupported_android_message((37, "17")) is None
+    assert unsupported_android_message((29, "10")) == (
+        "Android 12 or newer is required for camera mirroring; "
+        "this phone is running Android 10 (API 29)."
+    )
+    assert unsupported_android_message((30, "")) == (
+        "Android 12 or newer is required for camera mirroring; "
+        "this phone is running API 30."
+    )
+
+
+def test_parse_screen_attention():
+    assert parse_screen_attention("intelligent_sleep=1\nadaptive_sleep=0\n") is True
+    assert parse_screen_attention("intelligent_sleep=0\nadaptive_sleep=1\n") is True
+    assert parse_screen_attention("intelligent_sleep=1\nadaptive_sleep=1\n") is True
+    assert parse_screen_attention("intelligent_sleep=0\nadaptive_sleep=0\n") is False
+    assert parse_screen_attention("intelligent_sleep=null\nadaptive_sleep=null\n") is False
+    assert parse_screen_attention("") is False
 
 
 def test_camera_names_without_lens_data():

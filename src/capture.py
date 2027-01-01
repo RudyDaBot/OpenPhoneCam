@@ -50,5 +50,8 @@ class CaptureControl:
 
     def refresh(self):
         running = self.running
+        reason = None if running else self.phone.unsupported_reason()
+        self.button.setEnabled(reason is None)
+        self.button.setToolTip(reason or "")
         self.button.setText("Stop Capture" if running else "Start Capture")
         theme.set_active(self.button, running)

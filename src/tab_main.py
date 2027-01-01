@@ -13,7 +13,9 @@ from adb import (
     DEFAULT_FPS,
     DEFAULT_SIZE,
     DEVICE_NAME_COMMAND,
+    parse_android_version,
     parse_device_name,
+    parse_screen_attention,
     parse_device_list,
     parse_device_models,
     parse_battery_level,
@@ -22,6 +24,7 @@ from adb import (
     name_cameras,
     hidden_lenses,
     lens_kind,
+    unsupported_android_message,
     build_scrcpy_args,
 )
 from config import load_config
@@ -47,6 +50,8 @@ class TabMain(QtCore.QObject):
         self._commands = {}  # name -> AsyncCommand still running
 
         self.device_names = {}  # serial -> "Samsung Galaxy S24"
+        self.android_versions = {}  # serial -> (sdk, release)
+        self.screen_attention = {}  # serial -> bool (smart stay / adaptive sleep)
         self._models = {}  # serial -> model code, until the name arrives
         self._states = {}  # serial -> adb state, for the listed phones
         self.show_serials = False  # follows the Debug toggle
@@ -57,6 +62,7 @@ class TabMain(QtCore.QObject):
         self.failed_chips = set()  # until the app is restarted
         self.decoding_chip = None  # what the running ffmpeg is using
         self._decoder_broke = False  # ffmpeg reported a hardware problem
+        self._camera_disconnected = False  # scrcpy reported Camera disconnected
         self.last_error = None
         self.cameras = {}  # id -> entry from parse_camera_sizes
         self.preferred_camera = None  # id last picked, restored by SettingsStore
@@ -199,6 +205,8 @@ class TabMain(QtCore.QObject):
             for line in text.splitlines():
                 if "ERROR:" in line:
                     self.last_error = line.split("ERROR:", 1)[1].strip()
+                if "Camera disconnected" in line:
+                    self._camera_disconnected = True
                 self.log(f"{prefix} {line}", status="ERROR:" in line)
 
     def list_adb_devices(self):
@@ -229,7 +237,11 @@ class TabMain(QtCore.QObject):
         combo.blockSignals(False)
 
         for serial in ready:
-            if serial not in self.device_names:
+            if (
+                serial not in self.device_names
+                or serial not in self.android_versions
+                or serial not in self.screen_attention
+            ):
                 self.load_device_name(serial)
 
         if chosen:
@@ -245,14 +257,47 @@ class TabMain(QtCore.QObject):
             lambda result: self._show_device_name(serial, result),
         )
 
+    def unsupported_reason(self, serial=None):
+        """Refusal message if `serial` (default: connected phone) is too old."""
+        target = self.connected_serial if serial is None else serial
+        if not target:
+            return None
+        return unsupported_android_message(self.android_versions.get(target))
+
+    def _reject_unsupported(self, serial):
+        reason = self.unsupported_reason(serial)
+        if not reason:
+            return False
+        self.stop_scrcpy()
+        self._show_no_cameras()
+        self.ui.comboCamera.setPlaceholderText("Android 12+ required")
+        self.log(f"Warning: {reason}")
+        self.stream_changed.emit()
+        return True
+
     def _show_device_name(self, serial, result):
-        name = None if result.error else parse_device_name(result.stdout)
-        if not name:
+        if result.error:
             return
-        self.device_names[serial] = name
-        self._label_phones()
-        if serial == self.connected_serial:
+        name = parse_device_name(result.stdout)
+        version = parse_android_version(result.stdout)
+        attention = parse_screen_attention(result.stdout)
+        if name:
+            self.device_names[serial] = name
+            self._label_phones()
+        if version is not None:
+            self.android_versions[serial] = version
+        self.screen_attention[serial] = attention
+        if serial != self.connected_serial:
+            return
+        if self._reject_unsupported(serial):
+            return
+        if name:
             self.log(f"Connected to {self.phone_label(serial)}")
+        if attention:
+            self.log(
+                "Heads-up: 'Keep screen on while viewing' / Screen attention is on "
+                "— it may cut capture every ~20 s. Turn it off in Display settings or lock the screen."
+            )
 
     def on_phone_changed(self, index):
         serial = self.ui.comboPhone.itemData(index)
@@ -264,9 +309,16 @@ class TabMain(QtCore.QObject):
             self.stop_scrcpy()
             self.connected_serial = serial
             self._show_no_cameras()
+            if self._reject_unsupported(serial):
+                self.refreshTimer.start()
+                self.refresh_battery()
+                return
             self.log(f"Connected to {self.phone_label(serial)}")
             self.refreshTimer.start()
             self.refresh_battery()
+            self.stream_changed.emit()
+        elif self._reject_unsupported(serial):
+            return
         if not self.cameras:
             self.load_cameras()
             self.load_lenses()
@@ -279,6 +331,7 @@ class TabMain(QtCore.QObject):
         self._show_no_cameras()
         self.ui.batteryPercentage.setValue(0)
         self.log("Device disconnected.")
+        self.stream_changed.emit()
 
     def refresh(self):
         if not self.connected_serial:
@@ -306,6 +359,8 @@ class TabMain(QtCore.QObject):
 
     def load_cameras(self):
         serial = self.connected_serial
+        if self.unsupported_reason(serial):
+            return
         self._run(
             f"cameras:{serial}", "scrcpy", ["--list-camera-sizes", "-s", serial], 10000,
             lambda result: self._show_cameras(serial, result),
@@ -313,6 +368,8 @@ class TabMain(QtCore.QObject):
 
     def load_lenses(self):
         serial = self.connected_serial
+        if self.unsupported_reason(serial):
+            return
         self._run(
             f"lenses:{serial}", "adb", ["-s", serial, "shell", "dumpsys", "media.camera"], 10000,
             lambda result: self._show_lenses(serial, result),
@@ -320,7 +377,7 @@ class TabMain(QtCore.QObject):
 
     def _show_lenses(self, serial, result):
         # Only used for names and the note, so failure just leaves them plain.
-        if serial != self.connected_serial or result.error:
+        if serial != self.connected_serial or result.error or self.unsupported_reason(serial):
             return
         self.lenses = parse_lenses(result.stdout)
         self._label_cameras()
@@ -383,7 +440,7 @@ class TabMain(QtCore.QObject):
         self.ui.buttonLensNote.hide()
 
     def _show_cameras(self, serial, result):
-        if serial != self.connected_serial:
+        if serial != self.connected_serial or self.unsupported_reason(serial):
             return
         if result.error:
             self.log(f"Listing cameras: {result.error}")
@@ -404,6 +461,7 @@ class TabMain(QtCore.QObject):
         self.ui.buttonLensNote.hide()
         self.ui.comboCamera.blockSignals(True)
         self.ui.comboCamera.clear()
+        self.ui.comboCamera.setPlaceholderText("")
         self.ui.comboCamera.blockSignals(False)
 
     def _selected_camera(self):
@@ -491,6 +549,11 @@ class TabMain(QtCore.QObject):
             self.log("No device connected.")
             return
 
+        reason = self.unsupported_reason()
+        if reason:
+            self.log(f"Refusing to start capture: {reason}")
+            return
+
         sink = None
         if IS_LINUX:
             sink = self._v4l2_sink()
@@ -522,6 +585,7 @@ class TabMain(QtCore.QObject):
 
         self.running_args = arguments
         self.last_error = None
+        self._camera_disconnected = False
         self.scrcpyProcess = process
         process.start()
         self.stream_changed.emit()
@@ -554,7 +618,20 @@ class TabMain(QtCore.QObject):
             self._stop_decoder()
         self._forget_scrcpy(process)
         if failed:
-            self.log(f"Capture failed: {self.last_error or f'scrcpy exit code {code}'}")
+            if self._camera_disconnected:
+                if self.screen_attention.get(self.connected_serial):
+                    self.log(
+                        "Capture stopped: the phone disconnected the camera "
+                        "('Keep screen on while viewing' / Screen attention is on). "
+                        "Turn it off in Display settings or lock the phone screen."
+                    )
+                else:
+                    self.log(
+                        "Capture stopped: the phone disconnected the camera "
+                        "(another app or system feature grabbed it)."
+                    )
+            else:
+                self.log(f"Capture failed: {self.last_error or f'scrcpy exit code {code}'}")
 
     def _forget_scrcpy(self, process):
         process.deleteLater()

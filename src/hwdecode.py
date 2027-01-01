@@ -65,8 +65,10 @@ def build_ffmpeg_args(chip, source, sink):
     """Decode the Matroska stream in `source` into the loopback device `sink`.
 
     low_delay matters: without it ffmpeg holds back about 13 frames. Don't add
-    "-fflags nobuffer", which drops the first frames and breaks decoding. NV12
-    is what the chip produces, so passing it on saves a conversion.
+    "-fflags nobuffer", which drops the first frames and breaks decoding.
+    "-threads:v 1" on the output keeps rawvideo from holding 2-3 frames back
+    while packing them across worker threads. NV12 is what the chip produces,
+    so passing it on saves a conversion.
     """
     return [
         "-hide_banner", "-loglevel", "warning", "-nostdin",
@@ -76,7 +78,7 @@ def build_ffmpeg_args(chip, source, sink):
         "-hwaccel_output_format", chip.api,
         "-f", "matroska", "-i", source,
         "-an", "-vf", "hwdownload,format=nv12", "-fps_mode", "passthrough",
-        "-f", "v4l2", sink,
+        "-threads:v", "1", "-f", "v4l2", sink,
     ]
 
 
