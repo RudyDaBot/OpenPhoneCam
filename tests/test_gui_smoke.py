@@ -1,5 +1,5 @@
 """Real Qt integration test for TabMain's signal wiring - offscreen, no
-camera/model involved (unlike TabCammy, whose __init__ loads YOLO + opens a
+camera/model involved (unlike TabCammy, whose __init__ opens a
 VideoCapture, which would mean mocking half the pipeline to test).
 
 Run with: QT_QPA_PLATFORM=offscreen pytest -m gui
@@ -19,11 +19,11 @@ SRC_DIR = Path(__file__).resolve().parent.parent / "src"
 
 @pytest.fixture
 def bare_main_window(qtbot):
-    from PyQt6 import uic
-    from PyQt6.QtWidgets import QMainWindow
+    from PySide6.QtWidgets import QMainWindow
+    from uiload import load_ui
 
     window = QMainWindow()
-    uic.loadUi(str(SRC_DIR / "newMainWindow.ui"), window)
+    load_ui(window)
     qtbot.addWidget(window)
     return window
 
@@ -34,7 +34,7 @@ def test_tab_main_constructs_and_wires_signals(bare_main_window):
     tab = TabMain(bare_main_window)
 
     assert tab.connected_serial is None
-    assert bare_main_window.refreshButtonADB.receivers(bare_main_window.refreshButtonADB.clicked) >= 1
+    assert bare_main_window.refreshButtonADB.receivers("2clicked(bool)") >= 1
 
 
 @pytest.fixture
@@ -103,8 +103,8 @@ def test_camera_choice_fills_resolution_and_fps(tab_without_phone, bare_main_win
 
 
 def test_side_panels_toggle_and_are_remembered(bare_main_window, qtbot, tmp_path):
-    from PyQt6.QtWidgets import QMainWindow
-    from PyQt6 import uic
+    from PySide6.QtWidgets import QMainWindow
+    from uiload import load_ui
     from panels import Panels
 
     config = tmp_path / "config.json"
@@ -142,7 +142,7 @@ def test_side_panels_toggle_and_are_remembered(bare_main_window, qtbot, tmp_path
     assert bare_main_window.width() == one_panel
 
     reopened = QMainWindow()
-    uic.loadUi(str(SRC_DIR / "newMainWindow.ui"), reopened)
+    load_ui(reopened)
     qtbot.addWidget(reopened)
     assert Panels(reopened, config).preview_button.isChecked()
 
@@ -199,7 +199,7 @@ def test_battery_result_for_a_deselected_device_is_ignored(bare_main_window):
     (sys.executable, ["-c", "print('ok')"], None),
 ])
 def test_async_command_reports_once(qtbot, program, arguments, error):
-    from PyQt6.QtCore import QObject
+    from PySide6.QtCore import QObject
     from process import AsyncCommand
 
     results = []
@@ -387,6 +387,11 @@ def test_one_button_starts_and_stops_the_stream_and_camera(tab_without_phone, ba
     button.click()
     assert phone.scrcpyProcess and camera.connecting
 
+    restarted = []
+    monkeypatch.setattr(phone, "restart_scrcpy", lambda: (stop(), start(), restarted.append(1)))
+    phone.decoder_failed.emit()  # hardware decoding gave up: start over
+    assert restarted and camera.connecting and button.text() == "Stop Capture"
+
     stop()  # the stream dies on its own
     assert not camera.connecting and button.text() == "Start Capture"
 
@@ -409,8 +414,8 @@ def test_more_settings_slides_open_and_shut(bare_main_window, qtbot):
 
 
 def test_settings_survive_a_restart(tab_without_phone, bare_main_window, qtbot, tmp_path):
-    from PyQt6 import uic
-    from PyQt6.QtWidgets import QMainWindow
+    from PySide6.QtWidgets import QMainWindow
+    from uiload import load_ui
     from process import CommandResult
     from settings import SettingsStore
     from tab_main import TabMain
@@ -433,7 +438,7 @@ def test_settings_survive_a_restart(tab_without_phone, bare_main_window, qtbot, 
     window.checkBoxCenterStage.setChecked(False)
 
     again = QMainWindow()
-    uic.loadUi(str(SRC_DIR / "newMainWindow.ui"), again)
+    load_ui(again)
     qtbot.addWidget(again)
     tab2 = TabMain(again)
     SettingsStore(again, tab2, config)
@@ -444,3 +449,25 @@ def test_settings_survive_a_restart(tab_without_phone, bare_main_window, qtbot, 
     tab2.connected_serial = "GOOD"
     tab2._show_cameras("GOOD", cameras)
     assert again.comboCamera.currentData() == "1"
+
+
+def test_the_decoding_chip_is_always_shown(tab_without_phone, bare_main_window):
+    from hwdecode import Chip
+
+    tab, label = tab_without_phone, bare_main_window.labelDecoder
+    first, second = Chip("NVIDIA GTX 1650", "cuda", ""), Chip("AMD graphics", "vaapi", "/dev/x")
+    tab.chips = [first, second]
+    tab._show_decoder()
+    assert label.text() == "Decoder: NVIDIA GTX 1650"
+
+    tab.scrcpyProcess, tab.decoding_chip = object(), first
+    tab._show_decoder()
+    assert label.text() == "Decoding: NVIDIA GTX 1650"
+
+    tab.scrcpyProcess = None
+    tab._fall_back()
+    tab._show_decoder()
+    assert label.text() == "Decoder: AMD graphics"
+    tab.failed_chips.add(second)
+    tab._show_decoder()
+    assert label.text() == "Decoder: CPU"

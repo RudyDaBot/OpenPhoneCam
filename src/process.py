@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from PyQt6 import QtCore
+from PySide6 import QtCore
 
 
 @dataclass

@@ -5,8 +5,8 @@ animated along with the window's, so its contents are revealed rather than
 squashed.
 """
 
-from PyQt6.QtCore import QEasingCurve, QSize, Qt, QVariantAnimation
-from PyQt6.QtWidgets import QFrame, QPushButton, QScrollArea
+from PySide6.QtCore import QEasingCurve, QSize, Qt, QVariantAnimation
+from PySide6.QtWidgets import QFrame, QPushButton, QScrollArea
 
 from config import load_config, save_config
 

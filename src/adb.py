@@ -260,6 +260,7 @@ def build_scrcpy_args(
     camera_size="",
     keep_awake=False,
     v4l2_sink=None,
+    record=None,
 ):
     """Build the scrcpy CLI argument list for camera-mirroring mode.
 
@@ -283,5 +284,8 @@ def build_scrcpy_args(
         args += [f"--camera-size={camera_size.strip() or DEFAULT_SIZE}"]
     if v4l2_sink:
         args += [f"--v4l2-sink={v4l2_sink}"]
+    if record:
+        # For hwdecode. Recording would otherwise take in the phone's mic too.
+        args += [f"--record={record}", "--record-format=mkv", "--no-audio"]
 
     return args + extra

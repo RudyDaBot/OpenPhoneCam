@@ -3,5 +3,5 @@ pythonpath = ["src"]
 testpaths = ["tests"]
 addopts = "--import-mode=importlib -m \"not gui\""
 markers = [
-    "gui: requires PyQt6 and (usually) QT_QPA_PLATFORM=offscreen",
+    "gui: requires PySide6 and (usually) QT_QPA_PLATFORM=offscreen",
 ]

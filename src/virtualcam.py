@@ -7,13 +7,13 @@ import time
 
 import cv2
 import pyvirtualcam
-from PyQt6.QtCore import QThread, pyqtSignal
+from PySide6.QtCore import QThread, Signal
 
 from loopback import IS_LINUX, device_path, set_close_on_exec
 
 
 class VirtualCamWorker(QThread):
-    failed = pyqtSignal(str)
+    failed = Signal(str)
 
     def __init__(self, width, height, fps, device_nr):
         super().__init__()
@@ -32,7 +32,7 @@ class VirtualCamWorker(QThread):
             self.frame = frame
 
     def run(self):
-        # An exception escaping a QThread aborts the whole app under PyQt6.
+        # An exception escaping a QThread would stop it without the app knowing.
         try:
             self._send_frames()
         except Exception as e:

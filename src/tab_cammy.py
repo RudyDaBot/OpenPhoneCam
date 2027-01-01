@@ -2,8 +2,7 @@ import time
 
 import cv2
 import numpy as np
-from PyQt6 import QtGui, QtCore
-from ultralytics import YOLO
+from PySide6 import QtGui, QtCore
 from pathlib import Path
 
 from framing import (
@@ -18,7 +17,7 @@ from framing import (
     crop_rect,
     limit_long_side,
 )
-from tracking import YoloWorker
+from tracking import FaceWorker
 from loopback import (
     IS_LINUX,
     OUTPUT_VIDEO_NR,
@@ -35,23 +34,20 @@ from config import load_config
 
 SRC_DIR = Path(__file__).resolve().parent
 
-# Importing ultralytics turns OpenCV's threading off, which roughly triples the
-# time to resize a 4K frame. Turn it back on, leaving cores for scrcpy.
-cv2.setNumThreads(4)
-
 # Tuning constants for the tracker/virtual-cam pipeline. For settings that
 # depend on the user's machine (e.g. which local video device the phone feed
 # shows up on), see config.json / config.py instead - those shouldn't require
 # editing this file.
 CONFIG = {
-    "inference_size": (416, 234),
+    "inference_width": 416,
+    "face_confidence": 0.7,
     "face_y_bias": 0.35,
     "history_size": 3,
     "max_misses": 5,
     "max_jump_fraction": 0.12,
     "pan_activation_radius": 6,
     "pan_alpha": 0.3,
-    "target_face_fraction": 0.2,
+    "target_face_fraction": 0.216,
     "zoom_alpha": 0.1,
     "crop_min_fraction": 0.2,
     "crop_max_fraction": 0.95,
@@ -119,11 +115,9 @@ class TabCammy:
 
         self.center_stage_enabled = self.ui.checkBoxCenterStage.isChecked()
 
-        self.model = YOLO(str(SRC_DIR / "model.pt"))
-        self.inference_size = CONFIG["inference_size"]
         self.tracker = FaceTracker(CONFIG)
 
-        self.yolo_worker = None
+        self.face_worker = None
         self.virtual_cam_worker = None
 
         self.last_out_w = None
@@ -210,10 +204,12 @@ class TabCammy:
         self.output_height = actual_height
         self.frame_size = (actual_width, actual_height)
 
-        self.yolo_worker = YoloWorker(self.model, self.inference_size, CONFIG["face_y_bias"])
-        self.yolo_worker.detection_ready.connect(self.on_detection)
-        self.yolo_worker.failed.connect(self.on_tracking_failed)
-        self.yolo_worker.start()
+        self.face_worker = FaceWorker(
+            CONFIG["inference_width"], CONFIG["face_confidence"], CONFIG["face_y_bias"]
+        )
+        self.face_worker.detection_ready.connect(self.on_detection)
+        self.face_worker.failed.connect(self.on_tracking_failed)
+        self.face_worker.start()
 
         # Set the output size even if the virtual camera can't start, so that
         # preview and recordings are cropped rather than stretched.
@@ -238,9 +234,9 @@ class TabCammy:
 
         self._stop_virtual_cam()
 
-        if self.yolo_worker is not None:
-            self.yolo_worker.stop()
-            self.yolo_worker = None
+        if self.face_worker is not None:
+            self.face_worker.stop()
+            self.face_worker = None
 
         if self.recording_writer is not None:
             self.stop_recording()
@@ -276,8 +272,8 @@ class TabCammy:
 
         frame = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
 
-        if self.yolo_worker is not None and self.center_stage_enabled:
-            self.yolo_worker.update_frame(frame_bgr)
+        if self.face_worker is not None and self.center_stage_enabled:
+            self.face_worker.update_frame(frame_bgr)
 
         fh, fw = frame.shape[:2]
         crop = self.tracker.step() if self.center_stage_enabled else None

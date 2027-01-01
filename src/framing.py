@@ -1,4 +1,4 @@
-"""Pure pan/zoom tracking + geometry logic - no cv2, no Qt, no torch.
+"""Pure pan/zoom tracking + geometry logic - no cv2, no Qt.
 
 Kept dependency-free on purpose so it can be unit tested without pulling in
 the rest of the app's (heavy) import graph. tab_cammy.py and tracking.py glue
@@ -7,7 +7,7 @@ this to the actual camera/inference pipeline.
 
 # Tracker tuning defaults. tab_cammy.CONFIG holds the copy actually used by
 # the app; this one exists so tests don't need to import tab_cammy (which
-# would drag in torch via ultralytics).
+# would drag in cv2 and Qt).
 DEFAULT_TRACKER_CONFIG = {
     "face_y_bias": 0.35,
     "history_size": 3,
@@ -15,7 +15,7 @@ DEFAULT_TRACKER_CONFIG = {
     "max_jump_fraction": 0.12,
     "pan_activation_radius": 6,
     "pan_alpha": 0.3,
-    "target_face_fraction": 0.2,
+    "target_face_fraction": 0.216,
     "zoom_alpha": 0.1,
     "crop_min_fraction": 0.2,
     "crop_max_fraction": 0.95,
@@ -114,11 +114,25 @@ def crop_rect(frame_w, frame_h, cx, cy, crop_w, crop_h):
     return x1, y1, crop_w, crop_h
 
 
+def fit_width(width, height, target_width):
+    """(w, h) for the detector: `target_width` wide at most, same shape."""
+    if width <= target_width:
+        return width, height
+    return target_width, max(1, round(height * target_width / width))
+
+
+def faces_to_boxes(faces):
+    """YuNet rows (x, y, w, h, landmarks..., score), or None for no faces, as
+    xyxy boxes with the most confident first."""
+    if faces is None:
+        return []
+    ranked = sorted(faces, key=lambda face: face[-1], reverse=True)
+    return [(f[0], f[1], f[0] + f[2], f[1] + f[3]) for f in ranked]
+
+
 def pick_box(boxes):
-    """Pick which detected box to track: the first one. YOLO returns boxes
-    sorted by confidence, so this is the most confident face - tracking can
-    still hop between faces of similar confidence. Changing this is a
-    tracking-quality decision, not a bugfix."""
+    """Pick which detected box to track: the first, which faces_to_boxes makes
+    the most confident."""
     return boxes[0]
 
 

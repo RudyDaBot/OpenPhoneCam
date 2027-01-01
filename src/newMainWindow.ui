@@ -133,7 +133,7 @@
           <property name="alignment">
            <set>Qt::AlignmentFlag::AlignCenter</set>
           </property>
-         </widget></item></layout></widget>
+         </widget></item><item><widget class="QLabel" name="labelDecoder"><property name="alignment"><set>Qt::AlignmentFlag::AlignCenter</set></property></widget></item></layout></widget>
       <widget class="QWidget" name="About">
        <attribute name="title">
         <string>About</string>

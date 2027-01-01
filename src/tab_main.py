@@ -1,8 +1,11 @@
+import os
+import tempfile
 from pathlib import Path
 
-from PyQt6 import QtCore, QtGui, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 import choices
+import hwdecode
 import uilog
 from framing import parse_resolution
 from adb import (
@@ -31,8 +34,9 @@ LENS_FOOTNOTE = (
 
 
 class TabMain(QtCore.QObject):
-    settings_changed = QtCore.pyqtSignal()  # a stream setting was edited
-    stream_changed = QtCore.pyqtSignal()  # scrcpy was started or has stopped
+    settings_changed = QtCore.Signal()  # a stream setting was edited
+    stream_changed = QtCore.Signal()  # scrcpy was started or has stopped
+    decoder_failed = QtCore.Signal()  # restart to decode on the CPU instead
 
     def __init__(self, ui):
         super().__init__(ui)
@@ -47,6 +51,12 @@ class TabMain(QtCore.QObject):
         self._states = {}  # serial -> adb state, for the listed phones
         self.show_serials = False  # follows the Debug toggle
         self.running_args = None  # what the current scrcpy was started with
+        self.decoder = None  # ffmpeg, when the graphics chip is decoding
+        self.pipe = None  # the named pipe from scrcpy to ffmpeg
+        self.chips = hwdecode.usable_chips() if IS_LINUX else []  # best first
+        self.failed_chips = set()  # until the app is restarted
+        self.decoding_chip = None  # what the running ffmpeg is using
+        self._decoder_broke = False  # ffmpeg reported a hardware problem
         self.last_error = None
         self.cameras = {}  # id -> entry from parse_camera_sizes
         self.preferred_camera = None  # id last picked, restored by SettingsStore
@@ -56,6 +66,9 @@ class TabMain(QtCore.QObject):
         self.refreshTimer = QtCore.QTimer(self.ui)
         self.refreshTimer.setInterval(2000)
         self.refreshTimer.timeout.connect(self.refresh)
+
+        self._show_decoder()
+        self.stream_changed.connect(self._show_decoder)
 
         self.ui.refreshButtonADB.clicked.connect(self.list_adb_devices)
         self.ui.comboPhone.currentIndexChanged.connect(self.on_phone_changed)
@@ -78,6 +91,19 @@ class TabMain(QtCore.QObject):
 
         self.ui.buttonLog.clicked.connect(self.toggle_logging)
         self.ui.buttonOpenLog.clicked.connect(self.open_log_location)
+
+    def _next_chip(self):
+        return next((c for c in self.chips if c not in self.failed_chips), None)
+
+    def _show_decoder(self):
+        """Say which chip is decoding, or would be."""
+        if self.scrcpyProcess:
+            chip = self.decoding_chip
+            text = f"Decoding: {chip.name if chip else 'CPU'}"
+        else:
+            chip = self._next_chip()
+            text = f"Decoder: {chip.name if chip else 'CPU'}"
+        self.ui.labelDecoder.setText(text)
 
     def log(self, text, status=True):
         uilog.log(self.ui, text, status)
@@ -426,8 +452,9 @@ class TabMain(QtCore.QObject):
             return None
         return device_path(device_index)
 
-    def stream_args(self, sink):
-        """scrcpy arguments for the current settings. Raises ValueError."""
+    def stream_args(self, sink, pipe=None):
+        """scrcpy arguments for the current settings. With `pipe`, scrcpy only
+        passes the stream on for ffmpeg to decode. Raises ValueError."""
         return build_scrcpy_args(
             self.connected_serial,
             bitrate=choices.value(self.ui.comboBitrate, self.ui.customBitrate),
@@ -436,7 +463,8 @@ class TabMain(QtCore.QObject):
             camera_id=self.ui.comboCamera.currentData() or "",
             camera_size=choices.value(self.ui.comboResolution, self.ui.customResolution),
             keep_awake=self.ui.checkBoxKeepAwake.isChecked(),
-            v4l2_sink=sink,
+            v4l2_sink=None if pipe else sink,
+            record=pipe,
         )
 
     def settings_differ(self):
@@ -445,7 +473,7 @@ class TabMain(QtCore.QObject):
             return False
         sink = device_path(load_config()["device_index"]) if IS_LINUX else None
         try:
-            return self.stream_args(sink) != self.running_args
+            return self.stream_args(sink, self.pipe) != self.running_args
         except ValueError as e:
             self.log(f"Invalid 'Other Flags': {e}")
             return False
@@ -469,11 +497,19 @@ class TabMain(QtCore.QObject):
             if sink is None:
                 return
 
+        chip = self._next_chip() if sink else None
+        pipe = self._make_pipe() if chip else None
         try:
-            arguments = self.stream_args(sink)
+            arguments = self.stream_args(sink, pipe)
         except ValueError as e:
             self.log(f"Invalid 'Other Flags': {e}")
+            self._remove_pipe(pipe)
             return
+        self.pipe = pipe
+        self._decoder_broke = False
+        self.decoding_chip = chip if pipe else None
+        if pipe:
+            self._start_decoder(hwdecode.build_ffmpeg_args(chip, pipe, sink))
 
         process = QtCore.QProcess(self)
         process.setProgram("scrcpy")
@@ -493,13 +529,15 @@ class TabMain(QtCore.QObject):
     def on_scrcpy_started(self, arguments):
         # The command line is for the debug panel, not the status bar.
         self.log(f"scrcpy started: scrcpy {' '.join(arguments)}", status=False)
-        self.log("Capture started.")
+        name = self.decoding_chip.name if self.decoding_chip else "CPU"
+        self.log(f"Capture started, decoding on {name}.")
 
     def on_scrcpy_error(self, process, error):
         # Every other error is followed by finished(); this one isn't.
         if error != QtCore.QProcess.ProcessError.FailedToStart:
             return
         self.log(f"scrcpy failed to start: {process.errorString()}")
+        self._stop_decoder()
         self._forget_scrcpy(process)
 
     def on_scrcpy_finished(self, process, code):
@@ -507,6 +545,13 @@ class TabMain(QtCore.QObject):
         # stop_scrcpy() exits cleanly, so anything else is a failure.
         failed = code != 0 and self.scrcpyProcess is process
         self.log(f"scrcpy finished (exit code {code})", status=False)
+        if self.scrcpyProcess is process:
+            if self.decoder:
+                self._read_decoder(self.decoder)
+            if failed and self._decoder_broke:
+                self._fall_back()
+                return
+            self._stop_decoder()
         self._forget_scrcpy(process)
         if failed:
             self.log(f"Capture failed: {self.last_error or f'scrcpy exit code {code}'}")
@@ -520,17 +565,77 @@ class TabMain(QtCore.QObject):
     def stop_scrcpy(self):
         process = self.scrcpyProcess
         if not process:
+            self._stop_decoder()
             return
         process.terminate()  # finished() fires during the wait
         # A clean scrcpy exit takes just over a second.
         if not process.waitForFinished(3000):
             process.kill()
             process.waitForFinished(1000)
+        self._stop_decoder()
         self.log("scrcpy stopped.")
         # finished() has normally done this already.
         if self.scrcpyProcess is process:
             self.scrcpyProcess = None
             self.stream_changed.emit()
+
+    def _make_pipe(self):
+        try:
+            path = os.path.join(tempfile.mkdtemp(prefix="openphonecam-"), "video.mkv")
+            os.mkfifo(path)
+        except (OSError, AttributeError) as e:
+            self.log(f"Decoding on the CPU: couldn't make a pipe ({e})")
+            return None
+        return path
+
+    def _remove_pipe(self, path):
+        if not path:
+            return
+        try:
+            os.remove(path)
+            os.rmdir(os.path.dirname(path))
+        except OSError:
+            pass
+
+    def _start_decoder(self, arguments):
+        process = QtCore.QProcess(self)
+        process.setProgram("ffmpeg")
+        process.setArguments(arguments)
+        process.readyReadStandardError.connect(lambda: self._read_decoder(process))
+        process.finished.connect(lambda code, status: self._on_decoder_finished(process, code))
+        self.decoder = process
+        process.start()
+
+    def _read_decoder(self, process):
+        for line in process.readAllStandardError().data().decode(errors="replace").splitlines():
+            self._decoder_broke = self._decoder_broke or hwdecode.is_failure(line)
+            self.log(f"[ffmpeg] {line}", status=False)
+
+    def _on_decoder_finished(self, process, code):
+        if self.decoder is not process:
+            return  # stopped on purpose
+        self._read_decoder(process)
+        # Otherwise scrcpy is ending too, and reports why itself.
+        if code != 0 and self._decoder_broke and self.scrcpyProcess:
+            self._fall_back()
+
+    def _fall_back(self):
+        failed = self.decoding_chip
+        self.failed_chips.add(failed)
+        chip = self._next_chip()
+        self.log(f"{failed.name} couldn't decode the video. Using {chip.name if chip else 'the CPU'} instead.")
+        self.decoder_failed.emit()
+
+    def _stop_decoder(self):
+        """Call once scrcpy has stopped, so that ffmpeg sees the stream end."""
+        process, self.decoder = self.decoder, None
+        if process:
+            if not process.waitForFinished(1000):
+                process.kill()
+                process.waitForFinished(1000)
+            process.deleteLater()
+        pipe, self.pipe = self.pipe, None
+        self._remove_pipe(pipe)
 
     def shutdown(self):
         self.refreshTimer.stop()

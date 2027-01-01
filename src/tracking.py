@@ -1,61 +1,66 @@
 """Face-detection worker thread. See framing.py for the pure pan/zoom
-smoothing state machine (FaceTracker) this feeds into."""
+smoothing state machine (FaceTracker) this feeds into.
+
+The detector is YuNet, run by OpenCV on the CPU. The model comes from
+https://github.com/opencv/opencv_zoo (MIT licence, kept beside it).
+"""
 
 import threading
+from pathlib import Path
 
 import cv2
-from PyQt6.QtCore import QThread, pyqtSignal
+from PySide6.QtCore import QThread, Signal
 
-from framing import pick_box, box_to_center
+from framing import box_to_center, faces_to_boxes, fit_width, pick_box
+
+MODEL_PATH = Path(__file__).resolve().parent / "face_detection_yunet_2023mar.onnx"
 
 
-class YoloWorker(QThread):
-    detection_ready = pyqtSignal(object)
-    failed = pyqtSignal(str)
+class FaceWorker(QThread):
+    detection_ready = Signal(object)
+    failed = Signal(str)
 
-    def __init__(self, model, inference_size, face_y_bias):
+    def __init__(self, inference_width, confidence, face_y_bias):
         super().__init__()
-        self.model = model
-        self.inference_size = inference_size
+        self.inference_width = inference_width
+        self.confidence = confidence
         self.face_y_bias = face_y_bias
         self.frame = None
         self.lock = threading.Lock()
         self.running = True
 
     def update_frame(self, frame):
-        """`frame` is BGR: Ultralytics assumes that for numpy input."""
+        """`frame` is BGR, which is what the detector expects."""
         # Shrink here: far cheaper than copying a whole 4K frame across.
-        small = cv2.resize(frame, self.inference_size)
         height, width = frame.shape[:2]
+        size = fit_width(width, height, self.inference_width)
+        small = cv2.resize(frame, size)
         with self.lock:
-            self.frame = (small, width, height)
+            self.frame = (small, width / size[0], height / size[1])
 
     def run(self):
-        # An exception escaping a QThread aborts the whole app under PyQt6.
+        # An exception escaping a QThread would stop it without the app knowing.
         try:
             self._detect_frames()
         except Exception as e:
             self.failed.emit(str(e))
 
     def _detect_frames(self):
+        detector = cv2.FaceDetectorYN.create(str(MODEL_PATH), "", (320, 320), self.confidence)
         while self.running:
             if self.frame is None:
                 self.msleep(1)
                 continue
 
             with self.lock:
-                small, w, h = self.frame
+                small, scale_x, scale_y = self.frame
                 self.frame = None
 
-            scale_x = w / self.inference_size[0]
-            scale_y = h / self.inference_size[1]
+            detector.setInputSize((small.shape[1], small.shape[0]))
+            boxes = faces_to_boxes(detector.detect(small)[1])
 
-            results = self.model(small, verbose=False)
-
-            if len(results[0].boxes) > 0:
-                boxes = results[0].boxes.xyxy.cpu().numpy()
-                box = pick_box(boxes)
-                center = box_to_center(box, scale_x, scale_y, self.face_y_bias)
+            if boxes:
+                center = box_to_center(pick_box(boxes), scale_x, scale_y, self.face_y_bias)
                 self.detection_ready.emit(center)
             else:
                 self.detection_ready.emit(None)

@@ -146,3 +146,21 @@ def test_frame_rate_label_flags_a_shortfall():
     assert frame_rate_label(None, 60) == ""
     assert frame_rate_label(59.6, 60) == " @ 60fps"
     assert frame_rate_label(30.1, 60) == " @ 30fps (asked for 60)"
+
+
+def test_detector_size_keeps_the_picture_shape():
+    from framing import fit_width
+
+    assert fit_width(3840, 2160, 416) == (416, 234)
+    assert fit_width(4000, 3000, 416) == (416, 312)
+    assert fit_width(320, 240, 416) == (320, 240)
+
+
+def test_faces_become_boxes_with_the_most_confident_first():
+    from framing import faces_to_boxes, pick_box
+
+    weak = [0, 0, 10, 10] + [0] * 10 + [0.7]
+    strong = [100, 50, 20, 30] + [0] * 10 + [0.9]
+
+    assert pick_box(faces_to_boxes([weak, strong])) == (100, 50, 120, 80)
+    assert faces_to_boxes(None) == []

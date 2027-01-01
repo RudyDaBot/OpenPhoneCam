@@ -12,6 +12,7 @@ class CaptureControl:
         self.camera = camera
         button.clicked.connect(self.toggle)
         phone.stream_changed.connect(self._stream_changed)
+        phone.decoder_failed.connect(self._restart)
         camera.state_changed = self.refresh
 
     @property
@@ -31,6 +32,14 @@ class CaptureControl:
                 self.camera.connect_when_ready()
         else:
             self.camera.start_camera()  # no phone: an ordinary webcam
+        self.refresh()
+
+    def _restart(self):
+        # The reader lets go first: the device keeps its format while open.
+        self.camera.stop_camera()
+        self.phone.restart_scrcpy()
+        if self.phone.scrcpyProcess:
+            self.camera.connect_when_ready()
         self.refresh()
 
     def _stream_changed(self):

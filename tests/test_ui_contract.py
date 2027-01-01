@@ -4,7 +4,7 @@ either a widget in newMainWindow.ui or an attribute QMainWindow itself has.
 This is the check that would have caught the app failing to launch:
 tab_main.py referenced connectButtonADB/disconnectButtonADB/switchToTCPIP/
 lineDisableControl, none of which existed in the .ui file, so
-uic.loadUi + TabMain(self) raised AttributeError on the very first run.
+loading it + TabMain(self) raised AttributeError on the very first run.
 """
 
 import ast
@@ -14,7 +14,7 @@ from pathlib import Path
 SRC_DIR = Path(__file__).resolve().parent.parent / "src"
 UI_FILE = SRC_DIR / "newMainWindow.ui"
 
-# self.ui *is* the QMainWindow (uic.loadUi(path, self)), so names resolvable
+# self.ui *is* the QMainWindow (uiload.load_ui(self)), so names resolvable
 # on QMainWindow itself (not just Designer-named widgets) are also valid.
 QMAINWINDOW_ATTRS = {
     "close", "show", "hide", "statusBar", "setWindowTitle", "windowTitle",

@@ -1,7 +1,7 @@
 # OpenPhoneCam
 
 FOSS app that turns an Android phone into a webcam, with an experimental
-YOLO-based auto-framing ("Centre Stage"-style) feature that pans/zooms to
+face-tracking auto-framing ("Centre Stage"-style) feature that pans/zooms to
 keep a detected face centered.
 
 **Status: work in progress.** Core scrcpy connect/stream + tracking +
@@ -12,7 +12,7 @@ virtual-cam pipeline is wired end to end now. Expect rough edges.
 1. [scrcpy](https://github.com/Genymobile/scrcpy) mirrors the phone's **camera**
    (not its screen) over `adb`, and on Linux writes that stream straight into a
    `v4l2loopback` device via `--v4l2-sink`.
-2. The app reads frames from that device with OpenCV, runs a YOLO model to
+2. The app reads frames from that device with OpenCV, runs the YuNet face detector to
    find a face, and smoothly pans/crops/zooms to keep it framed (toggle this
    with the Center Stage checkbox).
 3. The processed frame is pushed to a virtual camera via `pyvirtualcam`, so
@@ -30,8 +30,7 @@ wired up for those platforms yet — see Known gaps).
 - A phone running Android 12+ with USB debugging enabled (camera mirroring,
   via `scrcpy --video-source=camera`, needs Android 12+; earlier versions can
   still screen-mirror but that's not what this app uses)
-- For the YOLO tracking: a CPU from the last ~4 years, or a CUDA GPU (AMD
-  support is untested)
+- Face tracking runs on the CPU; no GPU is needed for it
 - Linux: a `v4l2loopback`-capable kernel (see [`docs/V4L2.md`](docs/V4L2.md))
 
 Cross-platform note: this was originally Linux-only. The `v4l2loopback`
@@ -91,6 +90,11 @@ In the app:
    virtual camera together. Without a phone, it uses the local camera at
    `device_index`.
 
+On Linux with `ffmpeg` installed, the video is decoded on a graphics chip:
+NVIDIA's first, otherwise AMD or Intel (on Fedora, AMD needs
+`mesa-va-drivers-freeworld` from RPM Fusion for H.264). Failing both, it is
+decoded on the CPU. The line under the video status shows which is in use.
+
 **More settings** holds bitrate, aspect ratio, the media folder, mirror, flip
 and keep-awake. Changing a stream setting while capturing restarts the stream
 and reconnects.
@@ -105,7 +109,7 @@ ends with **Custom...**, which opens a text box.
 
 ```bash
 pip install -r requirements-dev.txt
-pytest                          # fast suite: pure logic only, no Qt/cv2/torch
+pytest                          # fast suite: pure logic only, no Qt/cv2
 QT_QPA_PLATFORM=offscreen pytest -m gui   # + Qt signal-wiring checks
 ```
 
@@ -124,17 +128,17 @@ src/
   tab_cammy.py     camera capture, tracking orchestration, virtual-cam output,
                    screenshot/recording
   tab_about.py     about tab (version info, easter egg)
-  framing.py       pure pan/zoom tracking math + geometry (no cv2/Qt/torch)
+  framing.py       pure pan/zoom tracking math + geometry (no cv2/Qt)
   loopback.py      v4l2loopback checks and setup (stdlib only)
   process.py       runs short commands without blocking the window
   sessionlog.py    copies the terminal to a log file
   adb.py           pure adb/scrcpy output parsing + scrcpy arg building
-  tracking.py      YOLO inference worker (glues framing.py to cv2/Qt)
+  tracking.py      face detection worker (glues framing.py to cv2/Qt)
   virtualcam.py    virtual-cam output thread
   mediafiles.py    screenshot/recording filename helpers
   config.py        loads src/config.json (per-machine settings, gitignored)
   newMainWindow.ui active Qt Designer UI file (loaded by program.py)
-  model.pt         YOLO weights used for face detection
+  face_detection_yunet_2023mar.onnx  face detector (MIT, licence beside it)
 tests/             pytest suite - see Testing above
 scripts/
   list_cameras.py                    find the right device_index
@@ -162,5 +166,5 @@ Copyright (C) 2026 Rudraksh Tiku, Vedant Jain
 Licensed under the GNU Affero General Public License v3.0 (AGPL-3.0). See
 [`LICENSE`](LICENSE).
 
-This project incorporates [Ultralytics YOLO](https://github.com/ultralytics/ultralytics)
-(AGPL-3.0).
+Face detection uses the [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet)
+model by Shiqi Yu (MIT), in `src/face_detection_yunet_2023mar.onnx`.

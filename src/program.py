@@ -3,8 +3,7 @@ import threading
 import traceback
 from pathlib import Path
 
-from PyQt6.QtWidgets import QApplication, QMainWindow
-from PyQt6 import uic
+from PySide6.QtWidgets import QApplication, QMainWindow
 
 import theme
 from capture import CaptureControl
@@ -13,13 +12,12 @@ from settings import SettingsStore
 from tab_main import TabMain
 from tab_cammy import TabCammy
 from tab_about import TabAbout
-
-SRC_DIR = Path(__file__).resolve().parent
+from uiload import load_ui
 
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        uic.loadUi(SRC_DIR / "newMainWindow.ui", self)
+        load_ui(self)
         self.tab_main = TabMain(self)
         self.tab_cammy = TabCammy(self)
         self.tab_about = TabAbout(self)
@@ -71,7 +69,7 @@ class MainWindow(QMainWindow):
 
 
 def install_excepthook(window):
-    """PyQt6 aborts on an unhandled exception in a slot. Report it instead."""
+    """Show an unhandled exception in a slot in the app, not just the terminal."""
 
     def hook(exc_type, exc, tb):
         traceback.print_exception(exc_type, exc, tb)
