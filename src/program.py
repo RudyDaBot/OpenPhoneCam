@@ -1,15 +1,15 @@
 import sys
 import threading
 import traceback
-from pathlib import Path
 
+import cv2
 from PySide6.QtWidgets import QApplication, QMainWindow
 
 import theme
 from capture import CaptureControl
 from panels import Collapsible, Panels
 from settings import SettingsStore
-from tab_main import TabMain
+from direct_tab import DirectTabMain
 from tab_cammy import TabCammy
 from tab_about import TabAbout
 from uiload import load_ui
@@ -18,10 +18,11 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         load_ui(self)
-        self.tab_main = TabMain(self)
+        self.tab_main = DirectTabMain(self)
         self.tab_cammy = TabCammy(self)
+        self.tab_main.direct_ready.connect(self.tab_cammy.start_direct)
         self.tab_about = TabAbout(self)
-        self.capture = CaptureControl(self.buttonCapture, self.tab_main, self.tab_cammy)
+        self.capture = CaptureControl(self.buttonCapture, self.tab_main, self.tab_cammy, direct=True)
         # Before Panels, which sizes the window from what is showing.
         self.more = Collapsible(self, self.buttonMore, self.moreSettings)
         self.panels = Panels(
@@ -32,8 +33,6 @@ class MainWindow(QMainWindow):
         for signal in (
             self.tab_main.settings_changed,
             self.comboCamera.currentIndexChanged,
-            self.lineOther.editingFinished,
-            self.checkBoxKeepAwake.toggled,
         ):
             signal.connect(self.apply_stream_settings)
         self.settings = SettingsStore(self, self.tab_main)
@@ -47,13 +46,12 @@ class MainWindow(QMainWindow):
         if main.scrcpyProcess:
             if not main.settings_differ():
                 return
-            # The reader must let go first: v4l2loopback keeps its format while
-            # anything has the device open.
+            # Detach the reader before replacing the entire phone session.
             if connected:
                 camera.stop_camera()
             main.restart_scrcpy()
             if connected and main.scrcpyProcess:
-                camera.connect_when_ready()
+                camera.wait_for_direct()
         elif camera.cap is not None:
             if camera.requested_format() != camera.opened_format:
                 camera.stop_camera()
@@ -81,6 +79,7 @@ def install_excepthook(window):
 
 
 if __name__ == "__main__":
+    cv2.setNumThreads(4)
     app = QApplication(sys.argv)
     theme.apply(app)
     window = MainWindow()

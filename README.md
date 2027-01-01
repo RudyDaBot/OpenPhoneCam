@@ -9,6 +9,12 @@ Nothing is installed on the phone.
 **Platform:** Linux. Windows and macOS don't work yet (see
 [Limitations](#limitations)).
 
+> **`direct-server` branch (experimental, Linux only).** The app runs the
+> scrcpy server on the phone itself and decodes its video with `ffmpeg`, with no
+> scrcpy desktop program, pipe or "Phone Input" camera. The server in
+> [`vendor/`](vendor/README.md) is Apache 2.0. Extra scrcpy arguments and Keep
+> awake don't work here, and parts of this README still describe `main`.
+
 ## Features
 
 - Up to 4K from the phone, if the phone offers it
