@@ -52,6 +52,9 @@ QGroupBox {
 QGroupBox::title { subcontrol-origin: margin; left: 10px; }
 QTextEdit { border: none; border-radius: 6px; background: palette(base); font-weight: normal; }
 
+QPushButton#buttonMore { border: none; background: transparent; text-align: left; padding: 2px 0; }
+QToolButton#buttonLensNote { border: none; padding: 2px; color: palette(highlight); font-size: 16px; }
+
 QStatusBar::item { border: none; }
 QStatusBar QPushButton { padding: 2px 14px; margin: 0 2px 4px 2px; }
 QStatusBar QPushButton:checked {

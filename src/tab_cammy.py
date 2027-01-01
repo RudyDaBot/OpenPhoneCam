@@ -8,6 +8,8 @@ from pathlib import Path
 
 from framing import (
     FaceTracker,
+    FrameRateMeter,
+    frame_rate_label,
     parse_aspect_ratio,
     parse_resolution,
     validate_fps,
@@ -33,6 +35,10 @@ from config import load_config
 
 SRC_DIR = Path(__file__).resolve().parent
 
+# Importing ultralytics turns OpenCV's threading off, which roughly triples the
+# time to resize a 4K frame. Turn it back on, leaving cores for scrcpy.
+cv2.setNumThreads(4)
+
 # Tuning constants for the tracker/virtual-cam pipeline. For settings that
 # depend on the user's machine (e.g. which local video device the phone feed
 # shows up on), see config.json / config.py instead - those shouldn't require
@@ -40,11 +46,11 @@ SRC_DIR = Path(__file__).resolve().parent
 CONFIG = {
     "inference_size": (416, 234),
     "face_y_bias": 0.35,
-    "history_size": 10,
+    "history_size": 3,
     "max_misses": 5,
     "max_jump_fraction": 0.12,
     "pan_activation_radius": 6,
-    "pan_alpha": 0.15,
+    "pan_alpha": 0.3,
     "target_face_fraction": 0.2,
     "zoom_alpha": 0.1,
     "crop_min_fraction": 0.2,
@@ -70,7 +76,9 @@ class TabCammy:
         self.device_index = user_config["device_index"]
 
         self.cap = None
+        self.state_changed = lambda: None  # set by CaptureControl
         self.fps = 30
+        self.frame_meter = FrameRateMeter()
         # frame_size is the real size of the frames being read, which may differ
         # from the resolution asked for. Tracking math must only use this.
         self.frame_size = (1920, 1080)
@@ -96,8 +104,6 @@ class TabCammy:
 
         self.timer = QtCore.QTimer()
         self.timer.timeout.connect(self.update_frame)
-
-        self.ui.buttonConnect.clicked.connect(self.toggle_connection)
 
         choices.wire(
             self.ui.comboBoxAspectRatio, self.ui.customRatio, "ratio",
@@ -148,19 +154,12 @@ class TabCammy:
     def connecting(self):
         return self._retries_left > 0
 
-    def toggle_connection(self):
-        if self.cap is not None or self.connecting:
-            self.stop_camera()
-        else:
-            self.start_camera()
-
     def connect_when_ready(self):
         """Connect to a stream that is still starting up, retrying for a while."""
         self._retries_left = RETRY_ATTEMPTS
-        self.ui.buttonConnect.setText("Cancel")
-        theme.set_active(self.ui.buttonConnect, True)
-        self.set_preview_status("Reconnecting...")
+        self.set_preview_status("Connecting...")
         self._retry_timer.start()
+        self.state_changed()
 
     def _retry(self):
         self._retries_left -= 1
@@ -193,7 +192,7 @@ class TabCammy:
             if not quiet:
                 self.log(
                     f"Failed to open camera at device_index {self.device_index} (from config.json). "
-                    "Start Capture on the Main tab first, or run scripts/list_cameras.py to check the index."
+                    "Plug in a phone and press Refresh, or run scripts/list_cameras.py to check the index."
                 )
             return False
 
@@ -221,11 +220,11 @@ class TabCammy:
         self.last_out_w, self.last_out_h = self._compute_output_dims()
         self._start_virtual_cam()
 
+        self.frame_meter.reset()
         self.timer.start(int(1000 / self.fps))
 
-        self.ui.buttonConnect.setText("Disconnect")
-        theme.set_active(self.ui.buttonConnect, True)
-        self.set_preview_status(f"{actual_width}x{actual_height} @ {int(self.fps)}fps")
+        self.set_preview_status(f"{actual_width}x{actual_height}")
+        self.state_changed()
         return True
 
     def stop_camera(self):
@@ -252,9 +251,8 @@ class TabCammy:
         self.last_output_frame = None
         self.ui.labelVideoPreview.clear()
 
-        self.ui.buttonConnect.setText("Connect")
-        theme.set_active(self.ui.buttonConnect, False)
         self.set_preview_status("No video signal")
+        self.state_changed()
 
     def on_detection(self, center):
         if not self.center_stage_enabled:
@@ -274,6 +272,7 @@ class TabCammy:
             self.log("Lost camera feed.")
             self.stop_camera()
             return
+        measured_fps = self.frame_meter.tick(time.monotonic())
 
         frame = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
 
@@ -328,7 +327,7 @@ class TabCammy:
         if self.preview_enabled:
             self._draw_preview(output_frame)
 
-        status = f"{out_w}x{out_h} @ {int(self.fps)}fps"
+        status = f"{out_w}x{out_h}{frame_rate_label(measured_fps, self.fps)}"
         if tracking_state:
             status += f" | {tracking_state}"
         elif not self.center_stage_enabled:
@@ -341,8 +340,12 @@ class TabCammy:
         if width < 2 or height < 2:
             return
         size = fit_to_ratio(width, height, frame.shape[1] / frame.shape[0])
+        # Shrinking a 4K frame smoothly takes over 10ms, so skip pixels first:
+        # what is left is still at least twice the preview size.
+        step = max(1, frame.shape[1] // (2 * max(1, size[0])))
+        frame = frame[::step, ::step]
         small = np.ascontiguousarray(cv2.resize(
-            frame, (max(1, size[0]), max(1, size[1])), interpolation=cv2.INTER_AREA
+            frame, (max(1, size[0]), max(1, size[1])), interpolation=cv2.INTER_LINEAR
         ))
         h, w, ch = small.shape
         image = QtGui.QImage(small.data, w, h, w * ch, QtGui.QImage.Format.Format_RGB888)
@@ -441,7 +444,7 @@ class TabCammy:
             self.log("Already recording.")
             return
         if self.cap is None:
-            self.log("Connect the camera before recording.")
+            self.log("Start capture before recording.")
             return
 
         directory = self._media_dir()

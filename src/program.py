@@ -7,7 +7,9 @@ from PyQt6.QtWidgets import QApplication, QMainWindow
 from PyQt6 import uic
 
 import theme
-from panels import Panels
+from capture import CaptureControl
+from panels import Collapsible, Panels
+from settings import SettingsStore
 from tab_main import TabMain
 from tab_cammy import TabCammy
 from tab_about import TabAbout
@@ -21,6 +23,9 @@ class MainWindow(QMainWindow):
         self.tab_main = TabMain(self)
         self.tab_cammy = TabCammy(self)
         self.tab_about = TabAbout(self)
+        self.capture = CaptureControl(self.buttonCapture, self.tab_main, self.tab_cammy)
+        # Before Panels, which sizes the window from what is showing.
+        self.more = Collapsible(self, self.buttonMore, self.moreSettings)
         self.panels = Panels(
             self,
             on_preview_changed=self.tab_cammy.set_preview_enabled,
@@ -33,7 +38,7 @@ class MainWindow(QMainWindow):
             self.checkBoxKeepAwake.toggled,
         ):
             signal.connect(self.apply_stream_settings)
-        self.tab_main.capture_failed.connect(self.stop_waiting_for_stream)
+        self.settings = SettingsStore(self, self.tab_main)
         # Fill the device list without waiting for a click on Refresh.
         self.tab_main.list_adb_devices()
 
@@ -56,11 +61,8 @@ class MainWindow(QMainWindow):
                 camera.stop_camera()
                 camera.start_camera()
 
-    def stop_waiting_for_stream(self):
-        if self.tab_cammy.connecting:
-            self.tab_cammy.stop_camera()
-
     def closeEvent(self, event):
+        self.settings.save()  # a text field may still have focus
         # Camera first, so a recording is finalised; logging stops last.
         self.tab_cammy.shutdown()
         self.tab_about.shutdown()

@@ -24,8 +24,11 @@ class YoloWorker(QThread):
 
     def update_frame(self, frame):
         """`frame` is BGR: Ultralytics assumes that for numpy input."""
+        # Shrink here: far cheaper than copying a whole 4K frame across.
+        small = cv2.resize(frame, self.inference_size)
+        height, width = frame.shape[:2]
         with self.lock:
-            self.frame = frame.copy()
+            self.frame = (small, width, height)
 
     def run(self):
         # An exception escaping a QThread aborts the whole app under PyQt6.
@@ -41,11 +44,8 @@ class YoloWorker(QThread):
                 continue
 
             with self.lock:
-                frame = self.frame
+                small, w, h = self.frame
                 self.frame = None
-
-            h, w = frame.shape[:2]
-            small = cv2.resize(frame, self.inference_size)
 
             scale_x = w / self.inference_size[0]
             scale_y = h / self.inference_size[1]

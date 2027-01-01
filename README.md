@@ -14,7 +14,7 @@ virtual-cam pipeline is wired end to end now. Expect rough edges.
    `v4l2loopback` device via `--v4l2-sink`.
 2. The app reads frames from that device with OpenCV, runs a YOLO model to
    find a face, and smoothly pans/crops/zooms to keep it framed (toggle this
-   with the Center Stage checkbox on the Camera tab).
+   with the Center Stage checkbox).
 3. The processed frame is pushed to a virtual camera via `pyvirtualcam`, so
    any app that lets you pick a webcam (browser, Zoom, OBS, etc.) can use it.
 
@@ -86,16 +86,18 @@ output goes to `~/.local/share/OpenPhoneCam/launcher.log`.
 In the app:
 
 1. Plug in your phone. The first ready one is selected and its cameras are
-   listed; pick one on the Main tab.
-2. Press **Start Capture**.
-3. On the Camera tab, press **Connect** to start tracking and the virtual
-   camera.
+   listed; pick a camera, resolution and FPS.
+2. Press **Start Capture**. This starts the phone stream, face tracking and the
+   virtual camera together. Without a phone, it uses the local camera at
+   `device_index`.
 
-Resolution, FPS and bitrate are on the Camera tab. Changing them, or the phone
-camera, while capturing restarts the stream and reconnects.
+**More settings** holds bitrate, aspect ratio, the media folder, mirror, flip
+and keep-awake. Changing a stream setting while capturing restarts the stream
+and reconnects.
 
 The **Preview** and **Debug** buttons in the bottom bar open optional side
-panels, side by side. Both start closed and are remembered. Blank settings use
+panels, side by side. Both start closed. Your settings and which panels are
+open are remembered in `src/config.json`. Blank settings use
 the default shown greyed out in the field. Each dropdown lists common values and
 ends with **Custom...**, which opens a text box.
 

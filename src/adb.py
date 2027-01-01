@@ -2,6 +2,7 @@
 calls live here - tab_main.py owns process invocation, this module only
 turns text in and structured data out, so it's fully unit-testable."""
 
+import math
 import re
 import shlex
 
@@ -90,6 +91,116 @@ def parse_device_name(stdout):
     if name and maker and not name.lower().startswith(maker.lower()):
         name = f"{maker[0].upper()}{maker[1:]} {name}"
     return name
+
+
+_HAL_CAMERA = re.compile(r"Camera HAL device \S+/(\d+) .*(static information|dumpState)")
+_HAL_KEY = re.compile(
+    r"android\.(lens\.facing|lens\.info\.availableFocalLengths|sensor\.info\.physicalSize) \("
+)
+
+
+def parse_lenses(stdout):
+    """`adb shell dumpsys media.camera` output -> one dict per camera the
+    hardware layer describes, including ones apps aren't offered:
+    {"id": "2", "facing": "back", "focal": 2.2, "equivalent": 14}
+    where "equivalent" is the 35mm-equivalent focal length in mm.
+    """
+    found, camera, key = {}, None, None
+    for line in stdout.splitlines():
+        header = _HAL_CAMERA.search(line)
+        if header:
+            camera = header.group(1) if header.group(2) == "static information" else None
+            key = None
+            continue
+        if camera is None:
+            continue
+        match = _HAL_KEY.search(line)
+        if match:
+            key = match.group(1)
+            continue
+        value = re.search(r"\[([^\]]*)\]", line) if key else None
+        if value:
+            found.setdefault(camera, {})[key] = value.group(1).split()
+            key = None
+
+    lenses = []
+    for camera_id, values in found.items():
+        try:
+            facing = values["lens.facing"][0].lower()
+            focal = float(values["lens.info.availableFocalLengths"][0])
+            width, height = map(float, values["sensor.info.physicalSize"][:2])
+            equivalent = round(focal * 43.27 / math.hypot(width, height))
+        except (KeyError, IndexError, ValueError, ZeroDivisionError):
+            continue
+        lenses.append({
+            "id": camera_id, "facing": facing, "focal": round(focal, 2), "equivalent": equivalent,
+        })
+    return lenses
+
+
+def name_cameras(cameras, lenses):
+    """{camera id: "Main" / "Ultrawide" / "Front" / ...} for the cameras from
+    parse_camera_sizes, using parse_lenses output where it helps.
+
+    The first back camera is the main one by Android convention. Its entry in
+    the hardware list is not trusted: phones with several back lenses put a
+    combined camera there. The others are matched to the hardware by id.
+    """
+    by_id = {lens["id"]: lens for lens in lenses}
+    names, first = {}, {}
+    for camera in cameras:
+        camera_id, facing = camera["id"], camera["facing"]
+        equivalent = by_id.get(camera_id, {}).get("equivalent")
+        if facing not in first:
+            first[facing] = equivalent
+            name = {"back": "Main", "front": "Front"}.get(facing, facing.capitalize() or "Camera")
+        elif facing == "back" and equivalent and equivalent < 19:
+            name = "Ultrawide"
+        elif facing == "back" and equivalent and equivalent > 40:
+            name = "Telephoto"
+        elif facing == "front" and equivalent and first[facing] and equivalent > first[facing]:
+            name = "Front (close-up)"
+        else:
+            name = facing.capitalize() or "Camera"
+        taken = sum(1 for n in names.values() if n == name or n.startswith(f"{name} #"))
+        names[camera_id] = f"{name} #{taken + 1}" if taken else name
+    return names
+
+
+def lens_kind(equivalent):
+    """What a 35mm-equivalent focal length is usually called."""
+    if equivalent < 19:
+        return "ultrawide"
+    return "telephoto" if equivalent > 40 else "wide"
+
+
+def hidden_lenses(cameras, lenses):
+    """Lenses the phone has beyond what it offers as cameras, as a list of
+    (facing, equivalent), shortest first. Compared per side, by distinct focal
+    length; which ones are missing is a best guess.
+    """
+    by_id = {lens["id"]: lens for lens in lenses}
+    hidden = []
+    for facing in ("back", "front"):
+        remaining = {
+            lens["focal"]: lens["equivalent"] for lens in lenses if lens["facing"] == facing
+        }
+        offered = [camera for camera in cameras if camera["facing"] == facing]
+        extra = len(remaining) - len(offered)
+        if not offered or extra <= 0:
+            continue
+        # Cross off what the offered cameras use: the others by id, then the
+        # main camera as the lens nearest a normal wide angle.
+        for camera in offered[1:]:
+            lens = by_id.get(camera["id"])
+            if lens:
+                remaining.pop(lens["focal"], None)
+        if remaining:
+            del remaining[min(remaining, key=lambda focal: abs(remaining[focal] - 24))]
+        # Longest first when trimming: phones usually keep those to themselves.
+        missing = sorted(remaining.values(), reverse=True)[:extra]
+        hidden += [(facing, mm) for mm in sorted(missing)]
+    return hidden
 
 
 def parse_camera_sizes(stdout):

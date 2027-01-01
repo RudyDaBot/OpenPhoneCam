@@ -1,9 +1,8 @@
 from pathlib import Path
 
-from PyQt6 import QtCore, QtGui
+from PyQt6 import QtCore, QtGui, QtWidgets
 
 import choices
-import theme
 import uilog
 from framing import parse_resolution
 from adb import (
@@ -16,15 +15,24 @@ from adb import (
     parse_device_models,
     parse_battery_level,
     parse_camera_sizes,
+    parse_lenses,
+    name_cameras,
+    hidden_lenses,
+    lens_kind,
     build_scrcpy_args,
 )
 from config import load_config
 from loopback import IS_LINUX, device_path, ensure_v4l2loopback, is_loopback
 from process import AsyncCommand
 from sessionlog import session_log, DEFAULT_LOG_DIR
+LENS_FOOTNOTE = (
+    "Lenses are estimated from what the phone reports about itself, so this may be inaccurate."
+)
+
+
 class TabMain(QtCore.QObject):
     settings_changed = QtCore.pyqtSignal()  # a stream setting was edited
-    capture_failed = QtCore.pyqtSignal()  # scrcpy quit without being asked
+    stream_changed = QtCore.pyqtSignal()  # scrcpy was started or has stopped
 
     def __init__(self, ui):
         super().__init__(ui)
@@ -41,6 +49,9 @@ class TabMain(QtCore.QObject):
         self.running_args = None  # what the current scrcpy was started with
         self.last_error = None
         self.cameras = {}  # id -> entry from parse_camera_sizes
+        self.preferred_camera = None  # id last picked, restored by SettingsStore
+        self.lenses = []  # from parse_lenses, for the connected phone
+        self.dismissed_lens_notes = set()  # serials; forgotten on exit
 
         self.refreshTimer = QtCore.QTimer(self.ui)
         self.refreshTimer.setInterval(2000)
@@ -49,7 +60,8 @@ class TabMain(QtCore.QObject):
         self.ui.refreshButtonADB.clicked.connect(self.list_adb_devices)
         self.ui.comboPhone.currentIndexChanged.connect(self.on_phone_changed)
         self.ui.comboCamera.currentIndexChanged.connect(self.show_camera_options)
-        self.ui.buttonCapture.clicked.connect(self.toggle_capture)
+        self.ui.buttonLensNote.clicked.connect(self.show_lens_note)
+        self.ui.buttonLensNote.hide()
 
         for combo, box, kind, options, default in (
             (ui.comboResolution, ui.customResolution, "size", choices.SIZES, DEFAULT_SIZE),
@@ -231,6 +243,7 @@ class TabMain(QtCore.QObject):
             self.refresh_battery()
         if not self.cameras:
             self.load_cameras()
+            self.load_lenses()
 
     def disconnect_device(self):
         self.refreshTimer.stop()
@@ -272,6 +285,77 @@ class TabMain(QtCore.QObject):
             lambda result: self._show_cameras(serial, result),
         )
 
+    def load_lenses(self):
+        serial = self.connected_serial
+        self._run(
+            f"lenses:{serial}", "adb", ["-s", serial, "shell", "dumpsys", "media.camera"], 10000,
+            lambda result: self._show_lenses(serial, result),
+        )
+
+    def _show_lenses(self, serial, result):
+        # Only used for names and the note, so failure just leaves them plain.
+        if serial != self.connected_serial or result.error:
+            return
+        self.lenses = parse_lenses(result.stdout)
+        self._label_cameras()
+
+    def _label_cameras(self):
+        """Fill the camera picker by name, keeping the selection by id."""
+        cameras = list(self.cameras.values())
+        if not cameras:
+            return
+        names = name_cameras(cameras, self.lenses)
+        combo = self.ui.comboCamera
+        selected = combo.currentData() or self.preferred_camera
+        combo.blockSignals(True)
+        combo.clear()
+        for camera in cameras:
+            combo.addItem(names[camera["id"]], camera["id"])
+        combo.setPlaceholderText(names[cameras[0]["id"]])
+        combo.setCurrentIndex(combo.findData(selected) if selected else -1)
+        combo.blockSignals(False)
+
+        self.ui.buttonLensNote.setVisible(
+            bool(hidden_lenses(cameras, self.lenses)) and self.connected_serial not in self.dismissed_lens_notes
+        )
+
+    def lens_note(self):
+        hidden = hidden_lenses(list(self.cameras.values()), self.lenses)
+        listed = "\n".join(
+            f"  • {facing.capitalize()} {lens_kind(mm)} (about {mm}mm)" for facing, mm in hidden
+        )
+        return (
+            "Your phone has lenses that it isn't offering to apps:\n\n"
+            f"{listed}\n\n"
+            f"Due to this limitation, {'this camera' if len(hidden) == 1 else 'these cameras'} "
+            "can't be selected."
+        )
+
+    def show_lens_note(self):
+        menu = QtWidgets.QMenu(self.ui)
+        label = QtWidgets.QLabel(self.lens_note())
+        label.setWordWrap(True)
+        label.setFixedWidth(260)
+        label.setContentsMargins(10, 8, 10, 8)
+        footnote = QtWidgets.QLabel(LENS_FOOTNOTE)
+        footnote.setWordWrap(True)
+        footnote.setFixedWidth(260)
+        footnote.setContentsMargins(10, 0, 10, 6)
+        footnote.setStyleSheet("font-size: 11px; color: palette(placeholder-text);")
+        for widget in (label, footnote):
+            holder = QtWidgets.QWidgetAction(menu)
+            holder.setDefaultWidget(widget)
+            menu.addAction(holder)
+        menu.addAction("Dismiss", self.dismiss_lens_note)
+        menu.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
+        button = self.ui.buttonLensNote
+        menu.popup(button.mapToGlobal(button.rect().bottomLeft()))
+
+    def dismiss_lens_note(self):
+        """Hide the note for this phone until the app is restarted."""
+        self.dismissed_lens_notes.add(self.connected_serial)
+        self.ui.buttonLensNote.hide()
+
     def _show_cameras(self, serial, result):
         if serial != self.connected_serial:
             return
@@ -285,23 +369,13 @@ class TabMain(QtCore.QObject):
             return
 
         self.cameras = {camera["id"]: camera for camera in cameras}
-        entries = [
-            (f"{c['id']} ({c['facing']})" if c["facing"] else c["id"], c["id"]) for c in cameras
-        ]
-        # No "Custom..." here: the list is what the phone has.
-        combo = self.ui.comboCamera
-        current = combo.currentText()
-        combo.blockSignals(True)
-        combo.clear()
-        for text, camera_id in entries:
-            combo.addItem(text, camera_id)
-        combo.setPlaceholderText(entries[0][0])
-        combo.setCurrentIndex(combo.findText(current) if current else -1)
-        combo.blockSignals(False)
+        self._label_cameras()
         self.show_camera_options()
 
     def _show_no_cameras(self):
         self.cameras = {}
+        self.lenses = []
+        self.ui.buttonLensNote.hide()
         self.ui.comboCamera.blockSignals(True)
         self.ui.comboCamera.clear()
         self.ui.comboCamera.blockSignals(False)
@@ -376,12 +450,6 @@ class TabMain(QtCore.QObject):
             self.log(f"Invalid 'Other Flags': {e}")
             return False
 
-    def toggle_capture(self):
-        if self.scrcpyProcess:
-            self.stop_scrcpy()
-        else:
-            self.start_scrcpy()
-
     def restart_scrcpy(self):
         self.stop_scrcpy()
         self.start_scrcpy()
@@ -419,9 +487,8 @@ class TabMain(QtCore.QObject):
         self.running_args = arguments
         self.last_error = None
         self.scrcpyProcess = process
-        self.ui.buttonCapture.setText("Stop Capture")
-        theme.set_active(self.ui.buttonCapture, True)
         process.start()
+        self.stream_changed.emit()
 
     def on_scrcpy_started(self, arguments):
         # The command line is for the debug panel, not the status bar.
@@ -443,14 +510,12 @@ class TabMain(QtCore.QObject):
         self._forget_scrcpy(process)
         if failed:
             self.log(f"Capture failed: {self.last_error or f'scrcpy exit code {code}'}")
-            self.capture_failed.emit()
 
     def _forget_scrcpy(self, process):
+        process.deleteLater()
         if self.scrcpyProcess is process:
             self.scrcpyProcess = None
-            self.ui.buttonCapture.setText("Start Capture")
-            theme.set_active(self.ui.buttonCapture, False)
-        process.deleteLater()
+            self.stream_changed.emit()
 
     def stop_scrcpy(self):
         process = self.scrcpyProcess
@@ -461,10 +526,11 @@ class TabMain(QtCore.QObject):
         if not process.waitForFinished(3000):
             process.kill()
             process.waitForFinished(1000)
-        self.scrcpyProcess = None
-        self.ui.buttonCapture.setText("Start Capture")
-        theme.set_active(self.ui.buttonCapture, False)
         self.log("scrcpy stopped.")
+        # finished() has normally done this already.
+        if self.scrcpyProcess is process:
+            self.scrcpyProcess = None
+            self.stream_changed.emit()
 
     def shutdown(self):
         self.refreshTimer.stop()

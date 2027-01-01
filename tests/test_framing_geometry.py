@@ -127,3 +127,22 @@ def test_limit_long_side_scales_large_frames_and_keeps_small_ones():
     assert limit_long_side(4080, 3060, 1920) == (1920, 1440)
     assert limit_long_side(3060, 4080, 1920) == (1440, 1920)
     assert limit_long_side(1280, 720, 1920) == (1280, 720)
+
+
+def test_frame_rate_meter_reports_what_arrives():
+    from framing import FrameRateMeter
+
+    meter = FrameRateMeter(window=1.0)
+    rates = [meter.tick(i / 30) for i in range(40)]
+    assert rates[0] is None
+    assert rates[-1] == pytest.approx(30)
+    meter.reset()
+    assert meter.fps is None
+
+
+def test_frame_rate_label_flags_a_shortfall():
+    from framing import frame_rate_label
+
+    assert frame_rate_label(None, 60) == ""
+    assert frame_rate_label(59.6, 60) == " @ 60fps"
+    assert frame_rate_label(30.1, 60) == " @ 30fps (asked for 60)"

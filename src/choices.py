@@ -14,6 +14,21 @@ FPS = ["15", "24", "30", "60"]
 BITRATES = ["8M", "16M", "24M", "40M", "64M"]
 RATIOS = ["Auto", "16:9", "4:3", "1:1", "9:16"]
 
+# Everyday names, shown beside the numbers.
+SIZE_NAMES = {
+    "3840x2160": "4K",
+    "2560x1440": "1440p QHD",
+    "1920x1080": "1080p Full HD",
+    "1280x720": "720p HD",
+    "640x480": "480p SD",
+}
+
+
+def label(value_text):
+    """How a value is shown: "1920x1080 (1080p Full HD)". value() undoes it."""
+    name = SIZE_NAMES.get(value_text)
+    return f"{value_text} ({name})" if name else value_text
+
 
 def valid_bitrate(text):
     return re.fullmatch(r"[1-9]\d*[KkMm]?", text) is not None
@@ -33,8 +48,12 @@ VALIDATORS = {
 
 def value(combo, box):
     """The typed or picked value, else the default shown greyed out."""
-    text = box.text().strip() if combo.currentText() == CUSTOM else combo.currentText()
-    return text or combo.placeholderText()
+    if combo.currentText() == CUSTOM and box.text().strip():
+        return box.text().strip()
+    shown = combo.currentText()
+    if not shown or shown == CUSTOM:
+        shown = combo.placeholderText()
+    return shown.split(" (")[0]  # drop the everyday name
 
 
 def set_options(combo, options, default):
@@ -43,8 +62,8 @@ def set_options(combo, options, default):
     current = combo.currentText()
     combo.blockSignals(True)
     combo.clear()
-    combo.addItems([*options, CUSTOM])
-    combo.setPlaceholderText(default)
+    combo.addItems([*map(label, options), CUSTOM])
+    combo.setPlaceholderText(label(default))
     combo.setCurrentIndex(combo.findText(current) if current else -1)
     combo.blockSignals(False)
 

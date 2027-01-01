@@ -27,8 +27,9 @@ class VirtualCamWorker(QThread):
         self.cam = None
 
     def update_frame(self, frame):
+        """The caller hands `frame` over and must not change it afterwards."""
         with self.lock:
-            self.frame = frame.copy()
+            self.frame = frame
 
     def run(self):
         # An exception escaping a QThread aborts the whole app under PyQt6.

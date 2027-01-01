@@ -4,6 +4,9 @@ from adb import (
     parse_camera_sizes,
     parse_device_models,
     parse_device_name,
+    name_cameras,
+    hidden_lenses,
+    lens_kind,
     parse_scrcpy_version,
     parse_adb_version,
 )
@@ -116,3 +119,26 @@ def test_device_name_falls_back_to_model_without_repeating_the_maker():
     assert parse_device_name("manufacturer=Google\ndefault=null\nmodel=Pixel 8\n") == "Google Pixel 8"
     assert parse_device_name("manufacturer=OnePlus\nmarketname=OnePlus 12\n") == "OnePlus 12"
     assert parse_device_name("") is None
+
+
+def test_camera_names_without_lens_data():
+    cameras = [{"id": str(n), "facing": f} for n, f in enumerate(["back", "front", "back", "front"])]
+    assert name_cameras(cameras, []) == {"0": "Main", "1": "Front", "2": "Back", "3": "Front #2"}
+    assert hidden_lenses(cameras, []) == []
+
+
+def lens(camera_id, equivalent, facing="back"):
+    return {"id": camera_id, "facing": facing, "focal": equivalent / 10, "equivalent": equivalent}
+
+
+def test_hidden_lenses_lists_every_one_the_phone_keeps_back():
+    main_only = [{"id": "0", "facing": "back"}]
+    lenses = [lens("0", 66), lens("20", 23), lens("21", 14), lens("22", 115)]
+    assert hidden_lenses(main_only, lenses) == [("back", 14), ("back", 66), ("back", 115)]
+
+
+def test_hidden_lens_is_not_assumed_to_be_the_long_one():
+    cameras = [{"id": "0", "facing": "back"}, {"id": "2", "facing": "back"}]
+    lenses = [lens("0", 23), lens("2", 66), lens("20", 14)]
+    assert hidden_lenses(cameras, lenses) == [("back", 14)]
+    assert lens_kind(14) == "ultrawide"

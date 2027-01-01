@@ -44,6 +44,7 @@ def tab_without_phone(bare_main_window, monkeypatch):
 
     tab = TabMain(bare_main_window)
     monkeypatch.setattr(tab, "load_cameras", lambda: None)
+    monkeypatch.setattr(tab, "load_lenses", lambda: None)
     monkeypatch.setattr(tab, "load_device_name", lambda serial: None)
     monkeypatch.setattr(tab, "refresh_battery", lambda: None)
     return tab
@@ -88,8 +89,8 @@ def test_camera_choice_fills_resolution_and_fps(tab_without_phone, bare_main_win
         return combo.currentText(), combo.placeholderText()
 
     # Empty fields, with the default greyed out.
-    assert shown(window.comboCamera) == ("", "0 (back)")
-    assert shown(window.comboResolution) == ("", "1920x1080")
+    assert shown(window.comboCamera) == ("", "Main")
+    assert shown(window.comboResolution) == ("", "1920x1080 (1080p Full HD)")
     assert shown(window.comboFPS) == ("", "30")
     assert shown(window.comboBitrate) == ("", "40M")
     args = tab_without_phone.stream_args("/dev/video9")
@@ -97,7 +98,7 @@ def test_camera_choice_fills_resolution_and_fps(tab_without_phone, bare_main_win
     assert not any(a.startswith("--camera-id=") for a in args)  # scrcpy's default
 
     window.comboCamera.setCurrentIndex(1)
-    assert shown(window.comboResolution) == ("", "640x480")
+    assert shown(window.comboResolution) == ("", "640x480 (480p SD)")
     assert shown(window.comboFPS) == ("", "15")
 
 
@@ -113,7 +114,16 @@ def test_side_panels_toggle_and_are_remembered(bare_main_window, qtbot, tmp_path
     narrow = bare_main_window.width()
     assert bare_main_window.sidePanel.isHidden()
 
+    def click(button):
+        button.click()
+        qtbot.waitUntil(lambda: panels.animation.state() == panels.animation.State.Stopped)
+
+    # It slides: part way through, the window is between the two widths.
     panels.preview_button.click()
+    qtbot.wait(100)
+    part_way = bare_main_window.width()
+    qtbot.waitUntil(lambda: panels.animation.state() == panels.animation.State.Stopped)
+    assert narrow < part_way < bare_main_window.width()
     assert not bare_main_window.sidePanel.isHidden()
     assert bare_main_window.groupTerminal.isHidden()
     assert bare_main_window.width() > narrow
@@ -121,13 +131,14 @@ def test_side_panels_toggle_and_are_remembered(bare_main_window, qtbot, tmp_path
 
     # Debug opens beside the preview, not under it.
     one_panel = bare_main_window.width()
-    panels.debug_button.click()
-    qtbot.wait(50)
+    click(panels.debug_button)
     assert bare_main_window.width() > one_panel
     preview, debug = bare_main_window.videoPreviewGroup, bare_main_window.groupTerminal
-    assert debug.x() >= preview.x() + preview.width()
-    assert debug.y() == preview.y()
-    panels.debug_button.click()
+    left = preview.mapTo(bare_main_window, preview.rect().topLeft())
+    right = debug.mapTo(bare_main_window, debug.rect().topLeft())
+    assert right.x() >= left.x() + preview.width()
+    assert right.y() == left.y()
+    click(panels.debug_button)
     assert bare_main_window.width() == one_panel
 
     reopened = QMainWindow()
@@ -135,8 +146,9 @@ def test_side_panels_toggle_and_are_remembered(bare_main_window, qtbot, tmp_path
     qtbot.addWidget(reopened)
     assert Panels(reopened, config).preview_button.isChecked()
 
-    panels.preview_button.click()
+    click(panels.preview_button)
     assert bare_main_window.sidePanel.isHidden()
+    assert seen[-1] is False
     assert bare_main_window.width() == narrow
 
 
@@ -219,7 +231,7 @@ def test_custom_opens_a_box_and_only_valid_values_stick(tab_without_phone, bare_
     assert changes == ["1600x900", "1920x1080"]
     assert box.text() == ""
 
-    combo.setCurrentText("1280x720")
+    combo.setCurrentText(choices.label("1280x720"))
     assert box.isHidden()
     assert changes[-1] == "1280x720"
 
@@ -277,3 +289,158 @@ def test_serial_numbers_show_only_in_debug_mode(tab_without_phone, bare_main_win
 
     tab.set_debug_mode(False)
     assert shown() == (["Pixel 8 #1", "Pixel 8 #2"], "Connected to Pixel 8 #2")
+
+
+def test_cameras_are_named_and_the_lens_note_can_be_dismissed(tab_without_phone, bare_main_window):
+    from process import CommandResult
+
+    tab = tab_without_phone
+    tab.connected_serial = "GOOD"
+    window = bare_main_window
+    cameras = CommandResult(returncode=0, stdout=(
+        "--camera-id=0 (back, 4080x3060, fps={30})\n--camera-id=2 (back, 4000x3000, fps={30})\n"
+    ))
+    dump = "".join(
+        f"== Camera HAL device device@1.1/internal/{n} (v1.2) static information: ==\n"
+        f"  android.lens.facing (80005): byte[1]\n    [BACK ]\n"
+        f"  android.lens.info.availableFocalLengths (90002): float[1]\n    [{focal} ]\n"
+        f"  android.sensor.info.physicalSize (f0005): float[2]\n    [{size} ]\n"
+        for n, focal, size in ((0, 7.0, "3.648 2.736"), (2, 2.2, "5.6 4.2"), (20, 5.4, "8.16 6.12"))
+    )
+
+    tab._show_cameras("GOOD", cameras)
+    window.comboCamera.setCurrentIndex(1)
+    assert window.buttonLensNote.isHidden()
+    tab._show_lenses("GOOD", CommandResult(returncode=0, stdout=dump))
+
+    assert [window.comboCamera.itemText(i) for i in range(2)] == ["Main", "Ultrawide"]
+    assert window.comboCamera.currentData() == "2"  # selection survives renaming
+    assert not window.buttonLensNote.isHidden()
+    assert "telephoto" in tab.lens_note()
+
+    tab.dismiss_lens_note()
+    tab._label_cameras()
+    assert window.buttonLensNote.isHidden()
+
+    # A new run of the app shows it again.
+    from tab_main import TabMain
+
+    assert TabMain(window).dismissed_lens_notes == set()
+
+
+def test_resolutions_show_everyday_names_but_send_plain_numbers(tab_without_phone, bare_main_window):
+    import choices
+
+    tab_without_phone.connected_serial = "GOOD"
+    combo = bare_main_window.comboResolution
+    combo.setCurrentText("3840x2160 (4K)")
+
+    assert choices.value(combo, bare_main_window.customResolution) == "3840x2160"
+    assert "--camera-size=3840x2160" in tab_without_phone.stream_args(None)
+
+
+def test_extra_arguments_live_in_the_debug_panel(bare_main_window):
+    window = bare_main_window
+    assert window.groupTerminal.isAncestorOf(window.lineOther)
+
+
+class FakeCamera:
+    cap = None
+    connecting = False
+
+    def connect_when_ready(self):
+        self.connecting = True
+
+    def start_camera(self):
+        self.cap = "webcam"
+
+    def stop_camera(self):
+        self.cap, self.connecting = None, False
+
+
+def test_one_button_starts_and_stops_the_stream_and_camera(tab_without_phone, bare_main_window, monkeypatch):
+    from capture import CaptureControl
+
+    phone, camera = tab_without_phone, FakeCamera()
+
+    def start():
+        phone.scrcpyProcess = object()
+        phone.stream_changed.emit()
+
+    def stop():
+        if phone.scrcpyProcess:
+            phone.scrcpyProcess = None
+            phone.stream_changed.emit()
+
+    monkeypatch.setattr(phone, "start_scrcpy", start)
+    monkeypatch.setattr(phone, "stop_scrcpy", stop)
+    button = bare_main_window.buttonCapture
+    CaptureControl(button, phone, camera)
+
+    button.click()  # no phone: just the webcam
+    assert camera.cap and not phone.scrcpyProcess
+    assert button.text() == "Stop Capture"
+    button.click()
+    assert camera.cap is None and button.text() == "Start Capture"
+
+    phone.connected_serial = "GOOD"
+    button.click()
+    assert phone.scrcpyProcess and camera.connecting
+
+    stop()  # the stream dies on its own
+    assert not camera.connecting and button.text() == "Start Capture"
+
+
+def test_more_settings_slides_open_and_shut(bare_main_window, qtbot):
+    from panels import Collapsible
+
+    window = bare_main_window
+    more = Collapsible(window, window.buttonMore, window.moreSettings)
+    window.show()
+    window.tabWidget.setCurrentIndex(0)
+    height = window.height()
+    assert not window.comboBitrate.isVisible()
+
+    for opened in (True, False):
+        window.buttonMore.click()
+        qtbot.waitUntil(lambda: more.animation.state() == more.animation.State.Stopped)
+        assert window.comboBitrate.isVisible() is opened
+    assert window.height() == height
+
+
+def test_settings_survive_a_restart(tab_without_phone, bare_main_window, qtbot, tmp_path):
+    from PyQt6 import uic
+    from PyQt6.QtWidgets import QMainWindow
+    from process import CommandResult
+    from settings import SettingsStore
+    from tab_main import TabMain
+    import choices
+
+    config = tmp_path / "config.json"
+    cameras = CommandResult(returncode=0, stdout=(
+        "--camera-id=0 (back, 4080x3060, fps={30, 60})\n - 3840x2160\n - 1920x1080\n"
+        "--camera-id=1 (front, 640x480, fps={30, 60})\n - 3840x2160\n - 1920x1080\n"
+    ))
+    tab, window = tab_without_phone, bare_main_window
+    store = SettingsStore(window, tab, config)
+    tab.connected_serial = "GOOD"
+    tab._show_cameras("GOOD", cameras)
+    window.comboCamera.setCurrentIndex(1)
+    window.comboResolution.setCurrentText(choices.label("3840x2160"))
+    window.comboBitrate.setCurrentText(choices.CUSTOM)
+    window.customBitrate.setText("12M")
+    window.customBitrate.editingFinished.emit()
+    window.checkBoxCenterStage.setChecked(False)
+
+    again = QMainWindow()
+    uic.loadUi(str(SRC_DIR / "newMainWindow.ui"), again)
+    qtbot.addWidget(again)
+    tab2 = TabMain(again)
+    SettingsStore(again, tab2, config)
+    assert choices.value(again.comboResolution, again.customResolution) == "3840x2160"
+    assert choices.value(again.comboBitrate, again.customBitrate) == "12M"
+    assert again.comboFPS.currentIndex() == -1  # never picked: follows the default
+    assert not again.checkBoxCenterStage.isChecked()
+    tab2.connected_serial = "GOOD"
+    tab2._show_cameras("GOOD", cameras)
+    assert again.comboCamera.currentData() == "1"

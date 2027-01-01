@@ -10,11 +10,11 @@ this to the actual camera/inference pipeline.
 # would drag in torch via ultralytics).
 DEFAULT_TRACKER_CONFIG = {
     "face_y_bias": 0.35,
-    "history_size": 10,
+    "history_size": 3,
     "max_misses": 5,
     "max_jump_fraction": 0.12,
     "pan_activation_radius": 6,
-    "pan_alpha": 0.15,
+    "pan_alpha": 0.3,
     "target_face_fraction": 0.2,
     "zoom_alpha": 0.1,
     "crop_min_fraction": 0.2,
@@ -133,6 +133,41 @@ def box_to_center(box, scale_x, scale_y, face_y_bias):
     cy *= scale_y
     face_w = (x2 - x1) * scale_x
     return int(cx), int(cy), face_w
+
+
+class FrameRateMeter:
+    """Measures how often frames really arrive, averaged over `window` seconds."""
+
+    def __init__(self, window=1.0):
+        self.window = window
+        self.reset()
+
+    def reset(self):
+        self.fps = None  # unknown until one window has passed
+        self._start = None
+        self._frames = 0
+
+    def tick(self, now):
+        """Count a frame seen at `now` (seconds). Returns the latest rate."""
+        if self._start is None:
+            self._start = now
+            return self.fps
+        self._frames += 1
+        elapsed = now - self._start
+        if elapsed >= self.window:
+            self.fps = self._frames / elapsed
+            self._start, self._frames = now, 0
+        return self.fps
+
+
+def frame_rate_label(measured, requested):
+    """The frame rate part of the status line; says so when it falls short."""
+    if measured is None:
+        return ""
+    text = f" @ {round(measured)}fps"
+    if measured < requested * 0.9:
+        text += f" (asked for {int(requested)})"
+    return text
 
 
 class FaceTracker:
