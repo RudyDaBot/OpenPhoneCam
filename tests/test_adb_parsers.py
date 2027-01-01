@@ -1,7 +1,8 @@
 from adb import (
     parse_device_list,
     parse_battery_level,
-    parse_camera_list,
+    parse_camera_sizes,
+    parse_device_models,
     parse_scrcpy_version,
     parse_adb_version,
 )
@@ -50,22 +51,6 @@ def test_parse_battery_level_missing():
     assert parse_battery_level("no battery info here\n") is None
 
 
-def test_parse_camera_list():
-    stdout = (
-        "Camera 0:\n"
-        "    --camera-id=0    (back, 4032x3024, fps=[30])\n"
-        "    --camera-id=1    (front, 3840x2160, fps=[30, 60])\n"
-    )
-    assert parse_camera_list(stdout) == [
-        ("0", "(back, 4032x3024, fps=[30])"),
-        ("1", "(front, 3840x2160, fps=[30, 60])"),
-    ]
-
-
-def test_parse_camera_list_none_found():
-    assert parse_camera_list("no cameras here\n") == []
-
-
 def test_parse_scrcpy_version():
     stdout = "scrcpy 4.1 <https://github.com/Genymobile/scrcpy>\n"
     assert parse_scrcpy_version(stdout) == "4.1"
@@ -82,3 +67,40 @@ def test_parse_adb_version():
 
 def test_parse_adb_version_empty():
     assert parse_adb_version("") is None
+
+
+# The shape scrcpy 5.1 prints for a Galaxy S24 (shortened).
+CAMERA_SIZES = """\
+[server] INFO: List of cameras:
+    --camera-id=0    (back, 4080x3060, fps={15, 30, 60}, zoom-range=[0.6, 10])
+        - 1920x1080
+        - 4080x3060
+        - 1280x720
+      High speed capture (--camera-high-speed):
+        - 1280x720 (fps={120, 240})
+        - 2000x1000
+    --camera-id=1    (front, 4000x3000, fps=[30])
+        - 640x480
+"""
+
+
+def test_camera_sizes_are_sorted_and_high_speed_is_skipped():
+    back, front = parse_camera_sizes(CAMERA_SIZES)
+    assert back == {
+        "id": "0", "facing": "back", "fps": [15, 30, 60],
+        "sizes": [(4080, 3060), (1920, 1080), (1280, 720)],
+    }
+    assert front == {"id": "1", "facing": "front", "fps": [30], "sizes": [(640, 480)]}
+
+
+def test_camera_sizes_of_unrelated_output_is_empty():
+    assert parse_camera_sizes("ERROR: Could not find any ADB device\n") == []
+
+
+def test_device_models_from_long_listing():
+    stdout = (
+        "List of devices attached\n"
+        "ABC123   device usb:1-1 product:x model:SM_S921B device:e1s\n"
+        "XYZ789   unauthorized usb:1-2\n"
+    )
+    assert parse_device_models(stdout) == {"ABC123": "SM S921B"}

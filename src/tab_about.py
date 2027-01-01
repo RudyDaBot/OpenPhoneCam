@@ -1,6 +1,5 @@
-import subprocess
-
 from adb import parse_scrcpy_version, parse_adb_version
+from process import AsyncCommand
 
 __version__ = "0.1.5"
 
@@ -10,25 +9,35 @@ class TabAbout:
         self.ui = ui
 
         self.ui.controllerVersion.setText(f"Version = {__version__}")
-        self.ui.scrcpyVersion.setText(f"scrcpy version - {self._scrcpy_version()}")
-        self.ui.ADBVersion.setText(f"ADB version = {self._adb_version()}")
+        self._commands = [
+            self._query_version(
+                "scrcpy", ["--version"], parse_scrcpy_version,
+                self.ui.scrcpyVersion, "scrcpy version - ",
+            ),
+            self._query_version(
+                "adb", ["version"], parse_adb_version,
+                self.ui.ADBVersion, "ADB version = ",
+            ),
+        ]
 
         self.egg_active = False
         self.ui.enableEgg.clicked.connect(self.toggle_egg)
 
-    def _scrcpy_version(self):
-        try:
-            result = subprocess.run(["scrcpy", "--version"], capture_output=True, text=True, timeout=5)
-        except (FileNotFoundError, subprocess.TimeoutExpired):
-            return "not found"
-        return parse_scrcpy_version(result.stdout) or "unknown"
+    def _query_version(self, program, arguments, parse, label, prefix):
+        label.setText(f"{prefix}checking...")
 
-    def _adb_version(self):
-        try:
-            result = subprocess.run(["adb", "version"], capture_output=True, text=True, timeout=5)
-        except (FileNotFoundError, subprocess.TimeoutExpired):
-            return "not found"
-        return parse_adb_version(result.stdout) or "unknown"
+        def done(result):
+            if result.error:
+                version = result.error
+            else:
+                version = parse(result.stdout) or "unknown"
+            label.setText(f"{prefix}{version}")
+
+        return AsyncCommand(program, arguments, 5000, done, self.ui).start()
+
+    def shutdown(self):
+        for command in self._commands:
+            command.cancel()  # no-op for ones that already finished
 
     def toggle_egg(self):
         self.egg_active = not self.egg_active

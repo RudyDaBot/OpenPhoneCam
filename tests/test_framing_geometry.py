@@ -119,3 +119,11 @@ def test_box_to_center_face_y_bias_shifts_down():
     _, cy_top, _ = box_to_center(box, 1, 1, face_y_bias=0.0)
     _, cy_mid, _ = box_to_center(box, 1, 1, face_y_bias=0.5)
     assert cy_mid > cy_top
+
+
+def test_limit_long_side_scales_large_frames_and_keeps_small_ones():
+    from framing import limit_long_side
+
+    assert limit_long_side(4080, 3060, 1920) == (1920, 1440)
+    assert limit_long_side(3060, 4080, 1920) == (1440, 1920)
+    assert limit_long_side(1280, 720, 1920) == (1280, 720)

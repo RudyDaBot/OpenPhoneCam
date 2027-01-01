@@ -11,6 +11,7 @@ from framing import pick_box, box_to_center
 
 class YoloWorker(QThread):
     detection_ready = pyqtSignal(object)
+    failed = pyqtSignal(str)
 
     def __init__(self, model, inference_size, face_y_bias):
         super().__init__()
@@ -22,10 +23,18 @@ class YoloWorker(QThread):
         self.running = True
 
     def update_frame(self, frame):
+        """`frame` is BGR: Ultralytics assumes that for numpy input."""
         with self.lock:
             self.frame = frame.copy()
 
     def run(self):
+        # An exception escaping a QThread aborts the whole app under PyQt6.
+        try:
+            self._detect_frames()
+        except Exception as e:
+            self.failed.emit(str(e))
+
+    def _detect_frames(self):
         while self.running:
             if self.frame is None:
                 self.msleep(1)

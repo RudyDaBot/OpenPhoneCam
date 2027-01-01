@@ -5,8 +5,7 @@ YOLO-based auto-framing ("Centre Stage"-style) feature that pans/zooms to
 keep a detected face centered.
 
 **Status: work in progress.** Core scrcpy connect/stream + tracking +
-virtual-cam pipeline is wired end to end now, but some controls (the
-Logging group) still aren't implemented. Expect rough edges.
+virtual-cam pipeline is wired end to end now. Expect rough edges.
 
 ## How it works
 
@@ -50,37 +49,53 @@ Windows/macOS as "not yet functional for the camera pipeline," not
 pip install -r requirements.txt
 ```
 
-Linux only, so the app can create its virtual camera device without a sudo
-password prompt hanging the GUI:
+Linux only, so the app can create its video devices (it never prompts for a
+sudo password, so without this it can't load the module itself):
 
 ```bash
 ./scripts/setup_v4l2loopback_sudoers.sh
 ```
 
-Find which local video device index the phone's stream shows up on:
+`src/config.json` (auto-created on first run) sets which video device the
+phone stream goes through:
+
+```json
+{ "device_index": 9 }
+```
+
+For phone capture this must be a v4l2loopback device or an unused number, not a
+real webcam. The app creates it, and the `/dev/video10` output, when it loads
+the module. To see which devices already work:
 
 ```bash
 python3 scripts/list_cameras.py
 ```
 
-Put that value in `src/config.json` (auto-created on first run with a
-default of `1`):
-
-```json
-{ "device_index": 1 }
-```
-
 ## Running
 
+On Linux, add an application-menu entry and a desktop icon once, then
+double-click it:
+
 ```bash
-cd src
-python3 program.py
+./scripts/install_desktop_entry.sh
 ```
 
-In the app: connect your phone (select it in the ADB device list — battery
-level fills in once connected), use Find Cameras to pick which phone camera
-to mirror, Start Capture on the Main tab, then Connect on the Camera tab to
-start the tracking/virtual-cam pipeline.
+Or start it from a terminal with `./run.sh`. When launched from the icon,
+output goes to `~/.local/share/OpenPhoneCam/launcher.log`.
+
+In the app:
+
+1. Plug in your phone. The first ready one is selected and its cameras are
+   listed; pick one on the Main tab.
+2. Press **Start Capture**.
+3. On the Camera tab, press **Connect** to start tracking and the virtual
+   camera.
+
+Resolution, FPS and bitrate are on the Camera tab. Changing them, or the phone
+camera, while capturing restarts the stream and reconnects.
+
+The **Preview** and **Debug** buttons in the bottom bar open optional side
+panels. Both start closed and are remembered.
 
 ## Testing
 
@@ -99,14 +114,19 @@ to the module split.
 ```
 src/
   program.py       entry point, loads the main window UI
-  tab_main.py      ADB device list, camera discovery, scrcpy process management
+  tab_main.py      phone and camera pickers, scrcpy process management
+  panels.py        optional preview/debug side panels
+  uilog.py         app messages: debug panel, log file, status bar
   tab_cammy.py     camera capture, tracking orchestration, virtual-cam output,
                    screenshot/recording
   tab_about.py     about tab (version info, easter egg)
   framing.py       pure pan/zoom tracking math + geometry (no cv2/Qt/torch)
+  loopback.py      v4l2loopback checks and setup (stdlib only)
+  process.py       runs short commands without blocking the window
+  sessionlog.py    copies the terminal to a log file
   adb.py           pure adb/scrcpy output parsing + scrcpy arg building
   tracking.py      YOLO inference worker (glues framing.py to cv2/Qt)
-  virtualcam.py    v4l2loopback setup + virtual-cam output thread
+  virtualcam.py    virtual-cam output thread
   mediafiles.py    screenshot/recording filename helpers
   config.py        loads src/config.json (per-machine settings, gitignored)
   newMainWindow.ui active Qt Designer UI file (loaded by program.py)
@@ -121,12 +141,12 @@ docs/
 
 ## Known gaps
 
-- Logging group (Main tab: log directory / start / stop / open log location)
-  isn't implemented yet
+- Recordings are scaled to at most 1920 pixels on the long side, because
+  encoding happens on the GUI thread
 - Camera-source mirroring is Linux-only (`--v4l2-sink` is a Linux-only scrcpy
   flag); Windows/macOS need a different approach, not yet built
-- Blocking `subprocess` calls run on the GUI thread in a few places (battery
-  polling, camera-name lookup) — can cause brief UI stalls
+- Camera frames are read on the GUI thread, so the window can stall if the
+  phone feed stops
 - Tracker tuning (jump-rejection threshold, re-acquisition snap behavior) is
   pinned by tests as currently-observed behavior, not validated against real
   video — treat as a starting point, not a final calibration

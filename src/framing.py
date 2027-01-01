@@ -93,6 +93,17 @@ def compute_output_dims(width, height, target_ratio):
     return out_w, out_h
 
 
+def limit_long_side(width, height, max_side):
+    """Scale (width, height) down so neither exceeds max_side, keeping the
+    shape and even dimensions. Smaller sizes are returned unchanged."""
+    longest = max(width, height)
+    if longest <= max_side:
+        return width, height
+    out_w = width * max_side // longest
+    out_h = height * max_side // longest
+    return out_w - out_w % 2, out_h - out_h % 2
+
+
 def crop_rect(frame_w, frame_h, cx, cy, crop_w, crop_h):
     """Top-left-anchored crop rect (x, y, w, h) centered on (cx, cy), clamped
     to stay fully inside the frame."""
@@ -104,10 +115,10 @@ def crop_rect(frame_w, frame_h, cx, cy, crop_w, crop_h):
 
 
 def pick_box(boxes):
-    """Pick which detected box to track. Currently just the first one YOLO
-    returns (arbitrary order, NOT sorted by confidence) - tracking can hop
-    between faces if multiple are detected. Pinned as current behavior;
-    changing this is a tracking-quality decision, not a bugfix."""
+    """Pick which detected box to track: the first one. YOLO returns boxes
+    sorted by confidence, so this is the most confident face - tracking can
+    still hop between faces of similar confidence. Changing this is a
+    tracking-quality decision, not a bugfix."""
     return boxes[0]
 
 

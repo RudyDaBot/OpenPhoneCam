@@ -14,7 +14,8 @@ def test_basic_args_include_camera_source_and_no_control():
 def test_bitrate_and_fps_flags():
     args = build_scrcpy_args("ABC123", bitrate="8M", fps="60")
     assert "-b" in args and args[args.index("-b") + 1] == "8M"
-    assert "--max-fps" in args and args[args.index("--max-fps") + 1] == "60"
+    assert "--camera-fps=60" in args
+    assert "--max-fps" not in args  # screen capture only
 
 
 def test_camera_id_and_size():
@@ -24,8 +25,14 @@ def test_camera_id_and_size():
 
 
 def test_keep_awake_flag():
-    assert "--stay-awake" in build_scrcpy_args("ABC123", keep_awake=True)
-    assert "--stay-awake" not in build_scrcpy_args("ABC123", keep_awake=False)
+    awake = build_scrcpy_args("ABC123", keep_awake=True)
+    assert "--stay-awake" in awake
+    assert "--no-control" not in awake  # scrcpy rejects the pair
+    assert "--no-playback" in awake
+
+    normal = build_scrcpy_args("ABC123", keep_awake=False)
+    assert "--stay-awake" not in normal
+    assert "--no-control" in normal
 
 
 def test_v4l2_sink_flag():
@@ -56,7 +63,7 @@ def test_other_flags_unbalanced_quote_raises_value_error():
 
 def test_blank_optional_fields_produce_no_extra_flags():
     args = build_scrcpy_args("ABC123", bitrate="", fps="", camera_id="", camera_size="", other="")
-    assert "-b" not in args
-    assert "--max-fps" not in args
+    assert args[args.index("-b") + 1] == "40M"  # blank means our default
+    assert not any(a.startswith("--camera-fps=") for a in args)
     assert not any(a.startswith("--camera-id=") for a in args)
     assert not any(a.startswith("--camera-size=") for a in args)

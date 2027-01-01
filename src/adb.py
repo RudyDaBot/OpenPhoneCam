@@ -2,9 +2,17 @@
 calls live here - tab_main.py owns process invocation, this module only
 turns text in and structured data out, so it's fully unit-testable."""
 
+import re
 import shlex
 
 _NOISE_PREFIXES = ("* daemon", "List of devices")
+
+# Used when the Bitrate field is blank (scrcpy's own default is 8M).
+DEFAULT_BITRATE = "40M"
+
+_CAMERA_LINE = re.compile(r"--camera-id=(\S+)\s*(?:\((.*)\))?")
+_CAMERA_FPS = re.compile(r"fps=[\[{]([^\]}]*)[\]}]")
+_CAMERA_SIZE = re.compile(r"-\s+(\d+)x(\d+)$")
 
 
 def parse_device_list(stdout):
@@ -41,22 +49,51 @@ def parse_battery_level(stdout):
     return None
 
 
-def parse_camera_list(stdout):
-    """`scrcpy --list-cameras` output -> [(camera_id, description), ...].
+def parse_device_models(stdout):
+    """`adb devices -l` output -> {serial: model name}, where adb reports one."""
+    models = {}
+    for serial, _ in parse_device_list(stdout):
+        for line in stdout.splitlines():
+            parts = line.split()
+            if not parts or parts[0] != serial:
+                continue
+            for part in parts[2:]:
+                if part.startswith("model:"):
+                    models[serial] = part[len("model:"):].replace("_", " ")
+    return models
 
-    scrcpy prints lines like:
-        --camera-id=0    (back, 4032x3024, fps=[30])
+
+def parse_camera_sizes(stdout):
+    """`scrcpy --list-camera-sizes` output -> one dict per camera:
+    {"id": "0", "facing": "back", "fps": [15, 30], "sizes": [(4080, 3060), ...]},
+    sizes largest first.
+
+    The high-speed section is skipped: those modes need --camera-high-speed.
     """
     cameras = []
+    collecting = False
     for line in stdout.splitlines():
         line = line.strip()
-        if "--camera-id=" not in line:
-            continue
-        prefix, _, rest = line.partition("--camera-id=")
-        id_part, _, description = rest.partition(" ")
-        camera_id = id_part.strip()
-        if camera_id:
-            cameras.append((camera_id, description.strip()))
+        header = _CAMERA_LINE.search(line)
+        if header:
+            description = header.group(2) or ""
+            fps = _CAMERA_FPS.search(description)
+            cameras.append({
+                "id": header.group(1),
+                "facing": description.split(",")[0].strip(),
+                "fps": [int(n) for n in re.findall(r"\d+", fps.group(1))] if fps else [],
+                "sizes": [],
+            })
+            collecting = True
+        elif line.startswith("High speed"):
+            collecting = False
+        elif collecting:
+            size = _CAMERA_SIZE.match(line)
+            if size:
+                cameras[-1]["sizes"].append((int(size.group(1)), int(size.group(2))))
+
+    for camera in cameras:
+        camera["sizes"].sort(key=lambda s: (s[0] * s[1], s[0]), reverse=True)
     return cameras
 
 
@@ -90,18 +127,18 @@ def build_scrcpy_args(
     failure) - the caller should catch this and report it, rather than let
     it propagate as an unexplained crash from a button click.
     """
-    args = ["-s", serial, "--video-source=camera", "--no-control", "--no-playback"]
+    args = ["-s", serial, "--video-source=camera", "--no-playback"]
+    # scrcpy refuses --stay-awake without control. With --no-playback there is
+    # no window to send input from, so leaving control on is harmless.
+    args.append("--stay-awake" if keep_awake else "--no-control")
 
-    if bitrate.strip():
-        args += ["-b", bitrate.strip()]
+    args += ["-b", bitrate.strip() or DEFAULT_BITRATE]
     if fps.strip():
-        args += ["--max-fps", fps.strip()]
+        args.append(f"--camera-fps={fps.strip()}")
     if camera_id.strip():
         args += [f"--camera-id={camera_id.strip()}"]
     if camera_size.strip():
         args += [f"--camera-size={camera_size.strip()}"]
-    if keep_awake:
-        args.append("--stay-awake")
     if v4l2_sink:
         args += [f"--v4l2-sink={v4l2_sink}"]
 

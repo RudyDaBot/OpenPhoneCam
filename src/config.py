@@ -12,7 +12,11 @@ SRC_DIR = Path(__file__).resolve().parent
 CONFIG_PATH = SRC_DIR / "config.json"
 
 DEFAULTS = {
-    "device_index": 1,
+    # Laptop webcams usually take 0 and 1, so stay clear of them.
+    "device_index": 9,
+    # Optional side panels, remembered between runs.
+    "show_preview": False,
+    "show_debug": False,
 }
 
 
