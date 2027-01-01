@@ -73,6 +73,8 @@ class TabCammy:
         self.device_index = user_config["device_index"]
 
         self.cap = None
+        self.using_direct = False
+        self.waiting_for_direct = False
         self.state_changed = lambda: None  # set by CaptureControl
         self.fps = 30
         self.frame_meter = FrameRateMeter()
@@ -148,7 +150,20 @@ class TabCammy:
 
     @property
     def connecting(self):
-        return self._retries_left > 0
+        return self.waiting_for_direct or self._retries_left > 0
+
+    def wait_for_direct(self):
+        self.waiting_for_direct = True
+        self.set_preview_status("Connecting directly to the phone...")
+        self.state_changed()
+
+    def start_direct(self, source):
+        self.waiting_for_direct = False
+        self.using_direct = True
+        self.cap = source
+        self.fps = source.settings.fps
+        self.opened_format = (source.settings.size, self.fps)
+        self._start_processing(*source.settings.size)
 
     def connect_when_ready(self):
         """Connect to a stream that is still starting up, retrying for a while."""
@@ -200,6 +215,10 @@ class TabCammy:
         actual_width = int(self.cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         actual_height = int(self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
 
+        self._start_processing(actual_width, actual_height)
+        return True
+
+    def _start_processing(self, actual_width, actual_height):
         self.log(f"Camera running at: {actual_width}x{actual_height}")
 
         self.output_width = actual_width
@@ -220,13 +239,14 @@ class TabCammy:
         self._start_virtual_cam()
 
         self.frame_meter.reset()
-        self.timer.start(int(1000 / self.fps))
+        self.timer.start(5 if self.using_direct else int(1000 / self.fps))
 
         self.set_preview_status(f"{actual_width}x{actual_height}")
         self.state_changed()
-        return True
 
     def stop_camera(self):
+        self.waiting_for_direct = False
+        self.using_direct = False
         self.timer.stop()
         self._retry_timer.stop()
         self._retries_left = 0
@@ -267,7 +287,9 @@ class TabCammy:
             return
 
         ret, frame_bgr = self.cap.read()
-        if not ret:
+        if not ret or frame_bgr is None:
+            if self.using_direct:
+                return  # The worker publishes only new frames and reports its own failures.
             self.log("Lost camera feed.")
             self.stop_camera()
             return

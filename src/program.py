@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication, QMainWindow
 
 import theme
 from capture import CaptureControl
+from loopback import IS_LINUX
 from panels import Collapsible, Panels
 from settings import SettingsStore
 from tab_main import TabMain
@@ -15,14 +16,25 @@ from tab_cammy import TabCammy
 from tab_about import TabAbout
 from uiload import load_ui
 
+if IS_LINUX:
+    from direct_phone import check_host
+    from direct_tab import DirectTabMain
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         load_ui(self)
-        self.tab_main = TabMain(self)
-        self.tab_cammy = TabCammy(self)
+        if IS_LINUX:
+            self.tab_main = DirectTabMain(self)
+            self.tab_cammy = TabCammy(self)
+            self.tab_main.direct_ready.connect(self.tab_cammy.start_direct)
+        else:
+            self.tab_main = TabMain(self)
+            self.tab_cammy = TabCammy(self)
         self.tab_about = TabAbout(self)
-        self.capture = CaptureControl(self.buttonCapture, self.tab_main, self.tab_cammy)
+        self.capture = CaptureControl(
+            self.buttonCapture, self.tab_main, self.tab_cammy, direct=IS_LINUX
+        )
         # Before Panels, which sizes the window from what is showing.
         self.more = Collapsible(self, self.buttonMore, self.moreSettings)
         self.panels = Panels(
@@ -30,12 +42,10 @@ class MainWindow(QMainWindow):
             on_preview_changed=self.tab_cammy.set_preview_enabled,
             on_debug_changed=self.tab_main.set_debug_mode,
         )
-        for signal in (
-            self.tab_main.settings_changed,
-            self.comboCamera.currentIndexChanged,
-            self.lineOther.editingFinished,
-            self.checkBoxKeepAwake.toggled,
-        ):
+        signals = [self.tab_main.settings_changed, self.comboCamera.currentIndexChanged]
+        if not IS_LINUX:
+            signals += [self.lineOther.editingFinished, self.checkBoxKeepAwake.toggled]
+        for signal in signals:
             signal.connect(self.apply_stream_settings)
         self.settings = SettingsStore(self, self.tab_main)
         # Fill the device list without waiting for a click on Refresh.
@@ -54,7 +64,10 @@ class MainWindow(QMainWindow):
                 camera.stop_camera()
             main.restart_scrcpy()
             if connected and main.scrcpyProcess:
-                camera.connect_when_ready()
+                if IS_LINUX:
+                    camera.wait_for_direct()
+                else:
+                    camera.connect_when_ready()
         elif camera.cap is not None:
             if camera.requested_format() != camera.opened_format:
                 camera.stop_camera()
@@ -82,6 +95,11 @@ def install_excepthook(window):
 
 
 if __name__ == "__main__":
+    if IS_LINUX:
+        try:
+            check_host()
+        except RuntimeError as error:
+            sys.exit(str(error))
     # OpenCV's default 12-thread pool thrashes badly at 1440p/4K (800k+
     # preemptions on one worker in profiling); 4 threads is faster and far leaner.
     cv2.setNumThreads(4)

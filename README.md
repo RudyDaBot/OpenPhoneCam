@@ -215,3 +215,10 @@ programs it uses keep their own licenses.
 Face detection uses the
 [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet)
 model by Shiqi Yu (MIT), in `src/face_detection_yunet_2023mar.onnx`.
+
+On Linux, camera capture uses the unmodified `scrcpy 5.1` server binary in
+`vendor/scrcpy-server`, licensed under the [Apache License 2.0](vendor/LICENSE)
+(not MIT). See [`vendor/README.md`](vendor/README.md).
+
+Off Linux, `requirements.txt` still lists `pyvirtualcam` (GPLv2), which is not
+installed or imported on Linux.

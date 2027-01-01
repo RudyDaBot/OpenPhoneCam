@@ -1,4 +1,5 @@
 from adb import parse_scrcpy_version, parse_adb_version
+from loopback import IS_LINUX
 from process import AsyncCommand
 
 __version__ = "0.1.5"
@@ -11,14 +12,19 @@ class TabAbout:
         self.ui.controllerVersion.setText(f"Version = {__version__}")
         self._commands = [
             self._query_version(
-                "scrcpy", ["--version"], parse_scrcpy_version,
-                self.ui.scrcpyVersion, "scrcpy version - ",
-            ),
-            self._query_version(
                 "adb", ["version"], parse_adb_version,
                 self.ui.ADBVersion, "ADB version = ",
             ),
         ]
+        if IS_LINUX:
+            from direct_phone import VERSION
+
+            self.ui.scrcpyVersion.setText(f"scrcpy server {VERSION}")
+        else:
+            self._commands.append(self._query_version(
+                "scrcpy", ["--version"], parse_scrcpy_version,
+                self.ui.scrcpyVersion, "scrcpy version - ",
+            ))
 
         self.egg_active = False
         self.ui.enableEgg.clicked.connect(self.toggle_egg)

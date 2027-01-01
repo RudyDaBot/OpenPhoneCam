@@ -5,11 +5,12 @@ import theme
 
 
 class CaptureControl:
-    def __init__(self, button, phone, camera):
+    def __init__(self, button, phone, camera, direct=False):
         """`phone` is the TabMain, `camera` the TabCammy."""
         self.button = button
         self.phone = phone
         self.camera = camera
+        self.connect = camera.wait_for_direct if direct else camera.connect_when_ready
         button.clicked.connect(self.toggle)
         phone.stream_changed.connect(self._stream_changed)
         phone.decoder_failed.connect(self._restart)
@@ -29,7 +30,7 @@ class CaptureControl:
         elif self.phone.connected_serial:
             self.phone.start_scrcpy()
             if self.phone.scrcpyProcess:
-                self.camera.connect_when_ready()
+                self.connect()
         else:
             self.camera.start_camera()  # no phone: an ordinary webcam
         self.refresh()
@@ -39,7 +40,7 @@ class CaptureControl:
         self.camera.stop_camera()
         self.phone.restart_scrcpy()
         if self.phone.scrcpyProcess:
-            self.camera.connect_when_ready()
+            self.connect()
         self.refresh()
 
     def _stream_changed(self):
