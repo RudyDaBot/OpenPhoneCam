@@ -95,7 +95,9 @@ Resolution, FPS and bitrate are on the Camera tab. Changing them, or the phone
 camera, while capturing restarts the stream and reconnects.
 
 The **Preview** and **Debug** buttons in the bottom bar open optional side
-panels. Both start closed and are remembered.
+panels, side by side. Both start closed and are remembered. Blank settings use
+the default shown greyed out in the field. Each dropdown lists common values and
+ends with **Custom...**, which opens a text box.
 
 ## Testing
 

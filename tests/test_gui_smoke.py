@@ -44,6 +44,7 @@ def tab_without_phone(bare_main_window, monkeypatch):
 
     tab = TabMain(bare_main_window)
     monkeypatch.setattr(tab, "load_cameras", lambda: None)
+    monkeypatch.setattr(tab, "load_device_name", lambda serial: None)
     monkeypatch.setattr(tab, "refresh_battery", lambda: None)
     return tab
 
@@ -61,7 +62,7 @@ def test_first_ready_phone_is_selected(tab_without_phone, bare_main_window):
     ))
 
     assert tab_without_phone.connected_serial == "GOOD"
-    assert bare_main_window.comboPhone.currentText() == "Pixel 8 (GOOD)"
+    assert bare_main_window.comboPhone.currentText() == "Pixel 8"
     assert not bare_main_window.comboPhone.model().item(0).isEnabled()
 
 
@@ -82,12 +83,22 @@ def test_camera_choice_fills_resolution_and_fps(tab_without_phone, bare_main_win
         "--camera-id=1 (front, 640x480, fps={15})\n - 640x480\n"
     )))
     window = bare_main_window
-    assert (window.comboResolution.currentText(), window.comboFPS.currentText()) == ("1920x1080", "30")
+
+    def shown(combo):
+        return combo.currentText(), combo.placeholderText()
+
+    # Empty fields, with the default greyed out.
+    assert shown(window.comboCamera) == ("", "0 (back)")
+    assert shown(window.comboResolution) == ("", "1920x1080")
+    assert shown(window.comboFPS) == ("", "30")
+    assert shown(window.comboBitrate) == ("", "40M")
     args = tab_without_phone.stream_args("/dev/video9")
-    assert "--camera-id=0" in args and "--camera-size=1920x1080" in args
+    assert "--camera-size=1920x1080" in args
+    assert not any(a.startswith("--camera-id=") for a in args)  # scrcpy's default
 
     window.comboCamera.setCurrentIndex(1)
-    assert (window.comboResolution.currentText(), window.comboFPS.currentText()) == ("640x480", "15")
+    assert shown(window.comboResolution) == ("", "640x480")
+    assert shown(window.comboFPS) == ("", "15")
 
 
 def test_side_panels_toggle_and_are_remembered(bare_main_window, qtbot, tmp_path):
@@ -107,6 +118,17 @@ def test_side_panels_toggle_and_are_remembered(bare_main_window, qtbot, tmp_path
     assert bare_main_window.groupTerminal.isHidden()
     assert bare_main_window.width() > narrow
     assert seen == [False, True]
+
+    # Debug opens beside the preview, not under it.
+    one_panel = bare_main_window.width()
+    panels.debug_button.click()
+    qtbot.wait(50)
+    assert bare_main_window.width() > one_panel
+    preview, debug = bare_main_window.videoPreviewGroup, bare_main_window.groupTerminal
+    assert debug.x() >= preview.x() + preview.width()
+    assert debug.y() == preview.y()
+    panels.debug_button.click()
+    assert bare_main_window.width() == one_panel
 
     reopened = QMainWindow()
     uic.loadUi(str(SRC_DIR / "newMainWindow.ui"), reopened)
@@ -175,3 +197,83 @@ def test_async_command_reports_once(qtbot, program, arguments, error):
     qtbot.wait(100)
 
     assert [r.error for r in results] == [error]
+
+
+def test_custom_opens_a_box_and_only_valid_values_stick(tab_without_phone, bare_main_window):
+    import choices
+
+    window = bare_main_window
+    combo, box = window.comboResolution, window.customResolution
+    changes = []
+    tab_without_phone.settings_changed.connect(lambda: changes.append(choices.value(combo, box)))
+    assert box.isHidden()
+
+    combo.setCurrentText(choices.CUSTOM)
+    assert not box.isHidden()
+    assert changes == []  # nothing typed yet
+
+    box.setText("1600x900")
+    box.editingFinished.emit()
+    box.setText("huge")
+    box.editingFinished.emit()
+    assert changes == ["1600x900", "1920x1080"]
+    assert box.text() == ""
+
+    combo.setCurrentText("1280x720")
+    assert box.isHidden()
+    assert changes[-1] == "1280x720"
+
+
+def test_phone_is_listed_by_its_retail_name(tab_without_phone, bare_main_window):
+    from process import CommandResult
+
+    tab_without_phone._show_devices(adb_listing("ABC device model:SM_S921B"))
+    tab_without_phone._show_device_name("ABC", CommandResult(
+        returncode=0, stdout="manufacturer=samsung\ndefault=Galaxy S24\n"
+    ))
+
+    assert bare_main_window.comboPhone.currentText() == "Samsung Galaxy S24"
+    assert tab_without_phone.connected_serial == "ABC"
+
+
+def test_custom_values_the_camera_cannot_do_are_refused(tab_without_phone, bare_main_window):
+    import choices
+    from process import CommandResult
+
+    tab_without_phone.connected_serial = "GOOD"
+    tab_without_phone._show_cameras("GOOD", CommandResult(returncode=0, stdout=(
+        "--camera-id=0 (back, 4080x3060, fps={30, 60})\n - 1920x1080\n - 1920x1440\n"
+    )))
+    window = bare_main_window
+    window.comboResolution.setCurrentText(choices.CUSTOM)
+
+    window.customResolution.setText("1600x720")
+    window.customResolution.editingFinished.emit()
+    assert window.customResolution.text() == ""
+    assert "can't do 1600x720" in window.statusbar.currentMessage()
+    assert window.customResolution.placeholderText() == "1600x720 not supported"
+
+    window.customResolution.setText("1920x1440")
+    window.customResolution.editingFinished.emit()
+    assert window.customResolution.text() == "1920x1440"
+
+
+def test_serial_numbers_show_only_in_debug_mode(tab_without_phone, bare_main_window):
+    tab = tab_without_phone
+    window = bare_main_window
+    tab._show_devices(adb_listing("SER1 device model:Pixel_8", "SER2 device model:Pixel_8"))
+    tab.log("Capture failed: Could not find ADB device SER1")
+
+    def shown():
+        phones = [window.comboPhone.itemText(i) for i in range(window.comboPhone.count())]
+        return phones, window.statusbar.currentMessage()
+
+    assert shown() == (["Pixel 8 #1", "Pixel 8 #2"], "Capture failed: Could not find ADB device Pixel 8 #1")
+
+    tab.set_debug_mode(True)
+    assert shown()[0] == ["Pixel 8 (SER1)", "Pixel 8 (SER2)"]
+    tab.log("Connected to SER2")
+    assert shown()[1] == "Connected to SER2"
+
+    tab.set_debug_mode(False)
+    assert shown() == (["Pixel 8 #1", "Pixel 8 #2"], "Connected to Pixel 8 #2")

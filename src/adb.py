@@ -7,8 +7,10 @@ import shlex
 
 _NOISE_PREFIXES = ("* daemon", "List of devices")
 
-# Used when the Bitrate field is blank (scrcpy's own default is 8M).
+# Used when a setting is left blank.
 DEFAULT_BITRATE = "40M"
+DEFAULT_SIZE = "1920x1080"
+DEFAULT_FPS = "30"
 
 _CAMERA_LINE = re.compile(r"--camera-id=(\S+)\s*(?:\((.*)\))?")
 _CAMERA_FPS = re.compile(r"fps=[\[{]([^\]}]*)[\]}]")
@@ -61,6 +63,33 @@ def parse_device_models(stdout):
                 if part.startswith("model:"):
                     models[serial] = part[len("model:"):].replace("_", " ")
     return models
+
+
+# One shell call for parse_device_name. default_device_name is the retail name
+# on Samsung and others; device_name is the owner's nickname, so not used.
+DEVICE_NAME_COMMAND = (
+    "echo manufacturer=$(getprop ro.product.manufacturer);"
+    "echo marketname=$(getprop ro.product.marketname);"
+    "echo marketing=$(getprop ro.config.marketing_name);"
+    "echo default=$(settings get global default_device_name);"
+    "echo model=$(getprop ro.product.model)"
+)
+
+
+def parse_device_name(stdout):
+    """DEVICE_NAME_COMMAND output -> e.g. "Samsung Galaxy S24", or None."""
+    values = {}
+    for line in stdout.splitlines():
+        key, sep, text = line.strip().partition("=")
+        if sep and text and text != "null":
+            values[key] = text
+    name = next(
+        (values[k] for k in ("marketname", "marketing", "default", "model") if k in values), None
+    )
+    maker = values.get("manufacturer", "")
+    if name and maker and not name.lower().startswith(maker.lower()):
+        name = f"{maker[0].upper()}{maker[1:]} {name}"
+    return name
 
 
 def parse_camera_sizes(stdout):
@@ -127,23 +156,21 @@ def build_scrcpy_args(
     failure) - the caller should catch this and report it, rather than let
     it propagate as an unexplained crash from a button click.
     """
-    args = ["-s", serial, "--video-source=camera", "--no-playback"]
-    # scrcpy refuses --stay-awake without control. With --no-playback there is
-    # no window to send input from, so leaving control on is harmless.
+    args = ["-s", serial, "--video-source=camera", "--no-window", "--no-playback"]
+    # scrcpy refuses --stay-awake without control. With --no-window there is
+    # nothing to send input from, so leaving control on is harmless.
     args.append("--stay-awake" if keep_awake else "--no-control")
 
     args += ["-b", bitrate.strip() or DEFAULT_BITRATE]
-    if fps.strip():
-        args.append(f"--camera-fps={fps.strip()}")
+    args.append(f"--camera-fps={fps.strip() or DEFAULT_FPS}")
     if camera_id.strip():
         args += [f"--camera-id={camera_id.strip()}"]
-    if camera_size.strip():
-        args += [f"--camera-size={camera_size.strip()}"]
+    extra = shlex.split(other.strip())
+    # scrcpy rejects --camera-size together with its other ways of sizing.
+    sized_by_hand = any(a.startswith(("-m", "--max-size", "--camera-ar")) for a in extra)
+    if camera_size.strip() or not sized_by_hand:
+        args += [f"--camera-size={camera_size.strip() or DEFAULT_SIZE}"]
     if v4l2_sink:
         args += [f"--v4l2-sink={v4l2_sink}"]
 
-    other = other.strip()
-    if other:
-        args += shlex.split(other)
-
-    return args
+    return args + extra

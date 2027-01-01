@@ -3,6 +3,7 @@ from adb import (
     parse_battery_level,
     parse_camera_sizes,
     parse_device_models,
+    parse_device_name,
     parse_scrcpy_version,
     parse_adb_version,
 )
@@ -104,3 +105,14 @@ def test_device_models_from_long_listing():
         "XYZ789   unauthorized usb:1-2\n"
     )
     assert parse_device_models(stdout) == {"ABC123": "SM S921B"}
+
+
+def test_device_name_joins_maker_and_retail_name():
+    stdout = "manufacturer=samsung\nmarketname=\nmarketing=\ndefault=Galaxy S24\nmodel=SM-S921B\n"
+    assert parse_device_name(stdout) == "Samsung Galaxy S24"
+
+
+def test_device_name_falls_back_to_model_without_repeating_the_maker():
+    assert parse_device_name("manufacturer=Google\ndefault=null\nmodel=Pixel 8\n") == "Google Pixel 8"
+    assert parse_device_name("manufacturer=OnePlus\nmarketname=OnePlus 12\n") == "OnePlus 12"
+    assert parse_device_name("") is None

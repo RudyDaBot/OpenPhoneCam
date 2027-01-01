@@ -4,15 +4,17 @@ from PyQt6.QtWidgets import QPushButton
 
 from config import load_config, save_config
 
-SIDE_WIDTH = 520
-SIDE_HEIGHT = 560
-
+PREVIEW_WIDTH = 480
+DEBUG_WIDTH = 400
+SIDE_HEIGHT = 480
 
 class Panels:
-    def __init__(self, window, config_path=None, on_preview_changed=lambda visible: None):
+    def __init__(self, window, config_path=None, on_preview_changed=lambda visible: None,
+                 on_debug_changed=lambda visible: None):
         self.window = window
         self.config_path = config_path
         self.on_preview_changed = on_preview_changed
+        self.on_debug_changed = on_debug_changed
         self._compact_size = window.size()
 
         config = load_config(config_path)
@@ -44,14 +46,17 @@ class Panels:
         window.groupTerminal.setVisible(debug)
         side.setVisible(show)
         self.on_preview_changed(preview)
+        self.on_debug_changed(debug)
 
-        if show != was_shown:
-            # Both layouts, or the old minimum size blocks shrinking.
+        if show or was_shown:
+            # Inner layouts first, or a stale minimum size blocks shrinking.
+            side.layout().activate()
             window.centralWidget().layout().activate()
             window.layout().activate()
             compact = self._compact_size
             if show:
-                window.resize(compact.width() + SIDE_WIDTH, max(compact.height(), SIDE_HEIGHT))
+                width = compact.width() + PREVIEW_WIDTH * preview + DEBUG_WIDTH * debug
+                window.resize(width, max(compact.height(), SIDE_HEIGHT))
             else:
                 window.resize(compact)
 

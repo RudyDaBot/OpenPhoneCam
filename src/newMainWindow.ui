@@ -1,4 +1,4 @@
-<?xml version="1.0" ?>
+<?xml version='1.0' encoding='UTF-8'?>
 <ui version="4.0">
  <class>MainWindow</class>
  <widget class="QMainWindow" name="MainWindow">
@@ -22,7 +22,7 @@
       </property>
       <property name="minimumSize">
        <size>
-        <width>400</width>
+        <width>460</width>
         <height>0</height>
        </size>
       </property>
@@ -30,8 +30,8 @@
        <attribute name="title">
         <string>Main</string>
        </attribute>
-       <layout class="QFormLayout" name="formMain">
-        <item row="0" column="0">
+       <layout class="QVBoxLayout" name="layoutMain"><property name="spacing"><number>12</number></property><property name="bottomMargin"><number>16</number></property><property name="rightMargin"><number>16</number></property><property name="topMargin"><number>16</number></property><property name="leftMargin"><number>16</number></property><item><layout class="QFormLayout" name="formMain">
+        <property name="horizontalSpacing"><number>12</number></property><property name="verticalSpacing"><number>12</number></property><item row="0" column="0">
          <widget class="QLabel" name="labelPhone">
           <property name="text">
            <string>Phone:</string>
@@ -108,23 +108,23 @@
           </property>
          </widget>
         </item>
-        <item row="5" column="0" colspan="2">
+        </layout>
+      </item><item><spacer name="spacerMain"><property name="orientation"><enum>Qt::Orientation::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item><item>
          <widget class="QPushButton" name="buttonCapture">
-          <property name="text">
+          <property name="role" stdset="0"><string>primary</string></property><property name="text">
            <string>Start Capture</string>
           </property>
          </widget>
         </item>
-       </layout>
-      </widget>
+       </layout></widget>
       <widget class="QWidget" name="CammyPage">
        <attribute name="title">
         <string>Camera</string>
        </attribute>
        <layout class="QVBoxLayout" name="layoutCamera">
-        <item>
+        <property name="spacing"><number>10</number></property><property name="bottomMargin"><number>16</number></property><property name="rightMargin"><number>16</number></property><property name="topMargin"><number>16</number></property><property name="leftMargin"><number>16</number></property><item>
          <layout class="QFormLayout" name="formVideo">
-          <item row="0" column="0">
+          <property name="horizontalSpacing"><number>12</number></property><property name="verticalSpacing"><number>10</number></property><item row="0" column="0">
            <widget class="QLabel" name="labelResolution">
             <property name="text">
              <string>Resolution:</string>
@@ -132,23 +132,8 @@
            </widget>
           </item>
           <item row="0" column="1">
-           <widget class="QComboBox" name="comboResolution">
-            <item>
-             <property name="text">
-              <string>1920x1080</string>
-             </property>
-            </item>
-            <item>
-             <property name="text">
-              <string>1280x720</string>
-             </property>
-            </item>
-            <item>
-             <property name="text">
-              <string>640x480</string>
-             </property>
-            </item>
-           </widget>
+           <layout class="QVBoxLayout" name="stackResolution"><item><widget class="QComboBox" name="comboResolution"><property name="placeholderText"><string>1920x1080</string></property>
+           </widget></item><item><widget class="QLineEdit" name="customResolution"><property name="placeholderText"><string>e.g. 1600x900</string></property></widget></item></layout>
           </item>
           <item row="1" column="0">
            <widget class="QLabel" name="labelFPS">
@@ -158,13 +143,8 @@
            </widget>
           </item>
           <item row="1" column="1">
-           <widget class="QComboBox" name="comboFPS">
-            <item>
-             <property name="text">
-              <string>30</string>
-             </property>
-            </item>
-           </widget>
+           <layout class="QVBoxLayout" name="stackFPS"><item><widget class="QComboBox" name="comboFPS"><property name="placeholderText"><string>30</string></property>
+           </widget></item><item><widget class="QLineEdit" name="customFPS"><property name="placeholderText"><string>e.g. 25</string></property></widget></item></layout>
           </item>
           <item row="2" column="0">
            <widget class="QLabel" name="labelBitrate">
@@ -174,14 +154,7 @@
            </widget>
           </item>
           <item row="2" column="1">
-           <widget class="QLineEdit" name="lineBitrate">
-            <property name="text">
-             <string>40M</string>
-            </property>
-            <property name="placeholderText">
-             <string>Default: 40M</string>
-            </property>
-           </widget>
+           <layout class="QVBoxLayout" name="stackBitrate"><item><widget class="QComboBox" name="comboBitrate"><property name="placeholderText"><string>40M</string></property></widget></item><item><widget class="QLineEdit" name="customBitrate"><property name="placeholderText"><string>e.g. 12M</string></property></widget></item></layout>
           </item>
           <item row="3" column="0">
            <widget class="QLabel" name="labelRatio">
@@ -191,43 +164,8 @@
            </widget>
           </item>
           <item row="3" column="1">
-           <widget class="QComboBox" name="comboBoxAspectRatio">
-            <item>
-             <property name="text">
-              <string>Auto</string>
-             </property>
-            </item>
-            <item>
-             <property name="text">
-              <string>16:9</string>
-             </property>
-            </item>
-            <item>
-             <property name="text">
-              <string>4:3</string>
-             </property>
-            </item>
-            <item>
-             <property name="text">
-              <string>1:1</string>
-             </property>
-            </item>
-            <item>
-             <property name="text">
-              <string>21:9</string>
-             </property>
-            </item>
-            <item>
-             <property name="text">
-              <string>9:16</string>
-             </property>
-            </item>
-            <item>
-             <property name="text">
-              <string>3:2</string>
-             </property>
-            </item>
-           </widget>
+           <layout class="QVBoxLayout" name="stackRatio"><item><widget class="QComboBox" name="comboBoxAspectRatio"><property name="placeholderText"><string>Auto</string></property>
+           </widget></item><item><widget class="QLineEdit" name="customRatio"><property name="placeholderText"><string>e.g. 21:9</string></property></widget></item></layout>
           </item>
           <item row="4" column="0">
            <widget class="QLabel" name="labelMedia">
@@ -274,6 +212,13 @@
          </layout>
         </item>
         <item>
+         <spacer name="spacerCamera"><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property>
+          <property name="orientation">
+           <enum>Qt::Orientation::Vertical</enum>
+          </property>
+         </spacer>
+        </item>
+       <item>
          <layout class="QHBoxLayout" name="rowCapture">
           <item>
            <widget class="QPushButton" name="buttonTakeScreenshot">
@@ -293,7 +238,7 @@
         </item>
         <item>
          <widget class="QPushButton" name="buttonConnect">
-          <property name="text">
+          <property name="role" stdset="0"><string>primary</string></property><property name="text">
            <string>Connect</string>
           </property>
          </widget>
@@ -311,44 +256,37 @@
           </property>
          </widget>
         </item>
-        <item>
-         <spacer name="spacerCamera"><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property>
-          <property name="orientation">
-           <enum>Qt::Orientation::Vertical</enum>
-          </property>
-         </spacer>
-        </item>
-       </layout>
+        </layout>
       </widget>
       <widget class="QWidget" name="About">
        <attribute name="title">
         <string>About</string>
        </attribute>
        <layout class="QVBoxLayout" name="layoutAbout">
-        <item>
+        <property name="spacing"><number>8</number></property><property name="bottomMargin"><number>20</number></property><property name="rightMargin"><number>20</number></property><property name="topMargin"><number>20</number></property><property name="leftMargin"><number>20</number></property><item><spacer name="spacerAboutTop"><property name="orientation"><enum>Qt::Orientation::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item><item>
          <widget class="QLabel" name="controllerVersion">
-          <property name="text">
+          <property name="alignment"><set>Qt::AlignmentFlag::AlignCenter</set></property><property name="text">
            <string>Version</string>
           </property>
          </widget>
         </item>
         <item>
          <widget class="QLabel" name="scrcpyVersion">
-          <property name="text">
+          <property name="alignment"><set>Qt::AlignmentFlag::AlignCenter</set></property><property name="text">
            <string>scrcpy version</string>
           </property>
          </widget>
         </item>
         <item>
          <widget class="QLabel" name="ADBVersion">
-          <property name="text">
+          <property name="alignment"><set>Qt::AlignmentFlag::AlignCenter</set></property><property name="text">
            <string>ADB version</string>
           </property>
          </widget>
         </item>
         <item>
          <widget class="QLabel" name="signatureLabel">
-          <property name="text">
+          <property name="alignment"><set>Qt::AlignmentFlag::AlignCenter</set></property><property name="text">
            <string>OpenPhoneCam -&gt; Made with &lt;3 by Rudraksh Tiku and Vedant Jain</string>
           </property>
           <property name="wordWrap">
@@ -358,7 +296,7 @@
         </item>
         <item>
          <widget class="QLabel" name="kanavEasterEgg">
-          <property name="text">
+          <property name="alignment"><set>Qt::AlignmentFlag::AlignCenter</set></property><property name="text">
            <string>work in progress!!.</string>
           </property>
           <property name="wordWrap">
@@ -391,7 +329,7 @@
     </item>
     <item>
      <widget class="QWidget" name="sidePanel">
-      <layout class="QVBoxLayout" name="layoutSide">
+      <layout class="QHBoxLayout" name="layoutSide">
        <item>
         <widget class="QGroupBox" name="videoPreviewGroup">
          <property name="title">
@@ -472,8 +410,8 @@
     </item>
    </layout>
   </widget>
-  <widget class="QStatusBar" name="statusbar"/>
+  <widget class="QStatusBar" name="statusbar" />
  </widget>
- <resources/>
- <connections/>
+ <resources />
+ <connections />
 </ui>

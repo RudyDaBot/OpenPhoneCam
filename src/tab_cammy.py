@@ -26,6 +26,8 @@ from loopback import (
 )
 from virtualcam import VirtualCamWorker
 from mediafiles import timestamped_filename, frames_due
+import choices
+import theme
 import uilog
 from config import load_config
 
@@ -97,7 +99,10 @@ class TabCammy:
 
         self.ui.buttonConnect.clicked.connect(self.toggle_connection)
 
-        self.ui.comboBoxAspectRatio.currentIndexChanged.connect(self.update_aspect_ratio_setting)
+        choices.wire(
+            self.ui.comboBoxAspectRatio, self.ui.customRatio, "ratio",
+            self.update_aspect_ratio_setting, self.log,
+        )
 
         self.ui.checkBoxMirror_xaxis.stateChanged.connect(self.update_mirror)
         self.ui.checkBoxMirror_yaxis.stateChanged.connect(self.update_mirror)
@@ -134,8 +139,10 @@ class TabCammy:
 
     def requested_format(self):
         """((width, height), fps) as chosen on this tab."""
-        resolution = parse_resolution(self.ui.comboResolution.currentText()) or (1920, 1080)
-        return resolution, validate_fps(self.ui.comboFPS.currentText()) or 30
+        # An empty combo shows its default as placeholder text.
+        size = choices.value(self.ui.comboResolution, self.ui.customResolution)
+        fps = choices.value(self.ui.comboFPS, self.ui.customFPS)
+        return parse_resolution(size) or (1920, 1080), validate_fps(fps) or 30
 
     @property
     def connecting(self):
@@ -151,6 +158,7 @@ class TabCammy:
         """Connect to a stream that is still starting up, retrying for a while."""
         self._retries_left = RETRY_ATTEMPTS
         self.ui.buttonConnect.setText("Cancel")
+        theme.set_active(self.ui.buttonConnect, True)
         self.set_preview_status("Reconnecting...")
         self._retry_timer.start()
 
@@ -216,6 +224,7 @@ class TabCammy:
         self.timer.start(int(1000 / self.fps))
 
         self.ui.buttonConnect.setText("Disconnect")
+        theme.set_active(self.ui.buttonConnect, True)
         self.set_preview_status(f"{actual_width}x{actual_height} @ {int(self.fps)}fps")
         return True
 
@@ -244,6 +253,7 @@ class TabCammy:
         self.ui.labelVideoPreview.clear()
 
         self.ui.buttonConnect.setText("Connect")
+        theme.set_active(self.ui.buttonConnect, False)
         self.set_preview_status("No video signal")
 
     def on_detection(self, center):
@@ -376,7 +386,7 @@ class TabCammy:
         self.tracker.reset()
 
     def update_aspect_ratio_setting(self):
-        self.aspectRatio = self.ui.comboBoxAspectRatio.currentText()
+        self.aspectRatio = choices.value(self.ui.comboBoxAspectRatio, self.ui.customRatio)
         if self.cap is not None:
             out_w, out_h = self._compute_output_dims()
             if (out_w, out_h) != (self.last_out_w, self.last_out_h):
@@ -454,6 +464,7 @@ class TabCammy:
         self.recording_frames = 0
 
         self.ui.buttonRecord.setText("Stop && Save")
+        theme.set_active(self.ui.buttonRecord, True)
         self.log(f"Recording started at {size[0]}x{size[1]}: {self.recording_path}")
 
     def _write_recording(self, frame):
@@ -475,6 +486,7 @@ class TabCammy:
         self.recording_writer.release()
         self.recording_writer = None
         self.ui.buttonRecord.setText("Record")
+        theme.set_active(self.ui.buttonRecord, False)
         # VideoWriter.write reports nothing, so check what reached the disk.
         path = self.recording_path
         if self.recording_frames and path.exists() and path.stat().st_size > 0:

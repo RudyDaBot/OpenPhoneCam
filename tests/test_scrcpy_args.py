@@ -61,9 +61,19 @@ def test_other_flags_unbalanced_quote_raises_value_error():
         build_scrcpy_args("ABC123", other='--foo "bar')
 
 
-def test_blank_optional_fields_produce_no_extra_flags():
+def test_blank_fields_use_the_built_in_defaults():
     args = build_scrcpy_args("ABC123", bitrate="", fps="", camera_id="", camera_size="", other="")
-    assert args[args.index("-b") + 1] == "40M"  # blank means our default
-    assert not any(a.startswith("--camera-fps=") for a in args)
+    assert args[args.index("-b") + 1] == "40M"
+    assert "--camera-fps=30" in args
+    assert "--camera-size=1920x1080" in args
     assert not any(a.startswith("--camera-id=") for a in args)
+
+
+def test_no_window_is_opened():
+    for keep_awake in (False, True):
+        assert "--no-window" in build_scrcpy_args("ABC123", keep_awake=keep_awake)
+
+
+def test_default_size_gives_way_to_hand_written_sizing():
+    args = build_scrcpy_args("ABC123", other="--max-size=1024")
     assert not any(a.startswith("--camera-size=") for a in args)

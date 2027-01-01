@@ -6,6 +6,7 @@ from pathlib import Path
 from PyQt6.QtWidgets import QApplication, QMainWindow
 from PyQt6 import uic
 
+import theme
 from panels import Panels
 from tab_main import TabMain
 from tab_cammy import TabCammy
@@ -20,16 +21,19 @@ class MainWindow(QMainWindow):
         self.tab_main = TabMain(self)
         self.tab_cammy = TabCammy(self)
         self.tab_about = TabAbout(self)
-        self.panels = Panels(self, on_preview_changed=self.tab_cammy.set_preview_enabled)
+        self.panels = Panels(
+            self,
+            on_preview_changed=self.tab_cammy.set_preview_enabled,
+            on_debug_changed=self.tab_main.set_debug_mode,
+        )
         for signal in (
+            self.tab_main.settings_changed,
             self.comboCamera.currentIndexChanged,
-            self.comboResolution.currentIndexChanged,
-            self.comboFPS.currentIndexChanged,
-            self.lineBitrate.editingFinished,
             self.lineOther.editingFinished,
             self.checkBoxKeepAwake.toggled,
         ):
             signal.connect(self.apply_stream_settings)
+        self.tab_main.capture_failed.connect(self.stop_waiting_for_stream)
         # Fill the device list without waiting for a click on Refresh.
         self.tab_main.list_adb_devices()
 
@@ -51,6 +55,10 @@ class MainWindow(QMainWindow):
             if camera.requested_format() != camera.opened_format:
                 camera.stop_camera()
                 camera.start_camera()
+
+    def stop_waiting_for_stream(self):
+        if self.tab_cammy.connecting:
+            self.tab_cammy.stop_camera()
 
     def closeEvent(self, event):
         # Camera first, so a recording is finalised; logging stops last.
@@ -74,6 +82,7 @@ def install_excepthook(window):
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
+    theme.apply(app)
     window = MainWindow()
     install_excepthook(window)
     window.show()
